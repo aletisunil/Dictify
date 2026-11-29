@@ -33,6 +33,13 @@ final class ElapsedTimer {
 actor TranscriptionPipeline {
     private let appState: AppState
     private let audioEngine: AudioEngine
+    /// Set once the VoiceStick link is up. Absent until then, and a dictation
+    /// asked to use it falls back to the microphone rather than recording silence.
+    private var stickCapture: AudioCaptureSource?
+    /// The source this dictation is recording from. Chosen in `startRecording`
+    /// and read by every stop, cancel and interruption path, so audio is always
+    /// collected from the same place it was opened.
+    private var activeSource: AudioCaptureSource
     private let groqClient: GroqClient
     private let whisperService: WhisperService
     private let gptOssService: GPTOssService
@@ -88,7 +95,9 @@ actor TranscriptionPipeline {
          statsStore: StatsStore,
          mediaController: MediaPlaybackController) {
         self.appState = appState
-        self.audioEngine = AudioEngine()
+        let audioEngine = AudioEngine()
+        self.audioEngine = audioEngine
+        self.activeSource = audioEngine
         self.groqClient = GroqClient(keychainManager: keychainManager)
         self.whisperService = WhisperService(client: groqClient)
         self.gptOssService = GPTOssService(client: groqClient)
@@ -105,14 +114,19 @@ actor TranscriptionPipeline {
         self.mediaController = mediaController
     }
 
+    func setStickCapture(_ source: AudioCaptureSource?) {
+        stickCapture = source
+    }
+
     /// See `AudioEngine.prewarm()` — called once at launch after permissions
     /// are confirmed so the first hotkey trigger skips the CoreAudio cold start.
     func prewarm() {
         audioEngine.prewarm()
     }
 
-    func startRecording() async {
-        guard !audioEngine.isRecording else {
+    func startRecording(from choice: AudioSourceChoice = .microphone) async {
+        // Either source being live means a dictation is already running.
+        guard !audioEngine.isRecording, !(stickCapture?.isRecording ?? false) else {
             return
         }
         startGeneration &+= 1
@@ -198,11 +212,20 @@ actor TranscriptionPipeline {
         // no longer has to be deferred until after the recording cue.
         await mediaController.pauseForDictation()
 
+        if choice == .stick, let stickCapture {
+            activeSource = stickCapture
+        } else {
+            if choice == .stick {
+                Log.pipeline.notice("VoiceStick asked for but not connected - using the microphone")
+            }
+            activeSource = audioEngine
+        }
+
         do {
             // Async: a Bluetooth route settle can suspend here, so stop/cancel
             // may interleave — the engine aborts via its own captureGeneration,
             // and the check below unwinds anything they couldn't see yet.
-            try await audioEngine.startCapture(
+            try await activeSource.startCapture(
                 preferredDeviceUID: context.preferredDeviceUID,
                 levelCallback: { [weak appState] levels in
                     appState?.audioLevels = levels
@@ -213,7 +236,7 @@ actor TranscriptionPipeline {
                 }
             )
             guard generation == startGeneration else {
-                audioEngine.stopCapture()
+                activeSource.stopCapture()
                 await resumeMediaIfNeeded()
                 return
             }
@@ -227,7 +250,7 @@ actor TranscriptionPipeline {
             }
             await startElapsedTimer()
         } catch {
-            audioEngine.stopCapture()
+            activeSource.stopCapture()
             cancelMaxDurationStop()
             await resumeMediaIfNeeded()
             Log.pipeline.error("Failed to start capture: \(error.localizedDescription, privacy: .public)")
@@ -247,7 +270,7 @@ actor TranscriptionPipeline {
 
     func stopRecording() async {
         startGeneration &+= 1
-        guard audioEngine.isRecording else {
+        guard activeSource.isRecording else {
             await stopElapsedTimer()
             await resumeMediaIfNeeded()
             await MainActor.run {
@@ -263,8 +286,8 @@ actor TranscriptionPipeline {
         cancelMaxDurationStop()
         await stopElapsedTimer()
 
-        let duration = audioEngine.recordingDuration
-        let pcmData = audioEngine.stopCapture()
+        let duration = activeSource.recordingDuration
+        let pcmData = activeSource.stopCapture()
 
         // Resume media as soon as capture ends — don't wait on transcription.
         await resumeMediaIfNeeded()
@@ -302,6 +325,23 @@ actor TranscriptionPipeline {
         }
     }
 
+    /// Peak and RMS of a buffer of 32-bit float samples.
+    private static func amplitude(of pcmData: Data) -> (peak: Float, rms: Float) {
+        let count = pcmData.count / MemoryLayout<Float>.size
+        guard count > 0 else { return (0, 0) }
+        return pcmData.withUnsafeBytes { raw in
+            let samples = raw.bindMemory(to: Float.self)
+            var peak: Float = 0
+            var sumOfSquares: Float = 0
+            for i in 0..<count {
+                let sample = abs(samples[i])
+                if sample > peak { peak = sample }
+                sumOfSquares += samples[i] * samples[i]
+            }
+            return (peak, (sumOfSquares / Float(count)).squareRoot())
+        }
+    }
+
     /// Ends the context read of a dictation that will not be processed.
     /// The reader may be polling a cold browser for seconds.
     private func dropTargetContext() {
@@ -323,6 +363,15 @@ actor TranscriptionPipeline {
         correctionTarget: CorrectionWatcher.Target?,
         dictation: Int
     ) async {
+        // Capture diagnostics. A near-zero peak means the source handed over
+        // silence, which separates a dead microphone from a bad transcription -
+        // the two look identical from the text alone.
+        let (peak, rms) = Self.amplitude(of: pcmData)
+        Log.audio.notice("Captured \(pcmData.count, privacy: .public) bytes, \(duration, privacy: .public)s, peak \(peak, privacy: .public), rms \(rms, privacy: .public)")
+        if peak < 0.001 {
+            Log.audio.error("Capture is silent - the source produced no signal")
+        }
+
         let wavData = WAVEncoder.encode(pcmData: pcmData)
 
         // Start the 100ms focus-handoff wait NOW, concurrent with upload +
@@ -559,7 +608,7 @@ actor TranscriptionPipeline {
         processingTask?.cancel()
         processingTask = nil
         dropTargetContext()
-        audioEngine.stopCapture()
+        activeSource.stopCapture()
         await stopElapsedTimer()
         await resumeMediaIfNeeded()
         await MainActor.run {
@@ -576,7 +625,7 @@ actor TranscriptionPipeline {
         Log.pipeline.notice("Audio capture interrupted: \(String(describing: reason), privacy: .public)")
         cancelMaxDurationStop()
         dropTargetContext()
-        audioEngine.stopCapture()
+        activeSource.stopCapture()
         await stopElapsedTimer()
         await resumeMediaIfNeeded()
         let message = reason.userMessage

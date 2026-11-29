@@ -22,6 +22,8 @@
 	<string>14.0</string>
 	<key>NSAccessibilityUsageDescription</key>
 	<string>Dictify needs Accessibility access to insert transcribed text into other applications.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Dictify needs Bluetooth to listen for your VoiceStick push-to-talk button.</string>
 	<key>NSMainStoryboardFile</key>
 	<string></string>
 	<key>NSMicrophoneUsageDescription</key>

@@ -10,6 +10,7 @@ enum MainTab: Hashable, Identifiable {
     case dictionary
     case general
     case api
+    case experimental
     case about
 
     var id: Self { self }
@@ -22,6 +23,7 @@ enum MainTab: Hashable, Identifiable {
         case .dictionary: return "Dictionary"
         case .general: return "General"
         case .api: return "API"
+        case .experimental: return "Experimental"
         case .about: return "About"
         }
     }
@@ -34,6 +36,7 @@ enum MainTab: Hashable, Identifiable {
         case .dictionary: return "character.book.closed"
         case .general: return "gearshape"
         case .api: return "key"
+        case .experimental: return "testtube.2"
         case .about: return "info.circle"
         }
     }
@@ -85,6 +88,12 @@ struct MainWindowView: View {
                 sidebarRow(.about)
             } header: {
                 sectionHeader("Preferences")
+            }
+
+            Section {
+                sidebarRow(.experimental)
+            } header: {
+                sectionHeader("Experimental")
             }
         }
         .listStyle(.sidebar)
@@ -201,6 +210,10 @@ struct MainWindowView: View {
             APISettingsView(showMissingGroqAPIKeyWarning: showMissingGroqAPIKeyWarning)
                 .environmentObject(appState)
                 .navigationTitle("API")
+        case .experimental:
+            ExperimentalSettingsView()
+                .environmentObject(appState)
+                .navigationTitle("Experimental")
         case .about:
             AboutSettingsView()
                 .navigationTitle("About")

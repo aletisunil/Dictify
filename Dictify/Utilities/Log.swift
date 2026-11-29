@@ -13,6 +13,7 @@ enum Log {
     static let api = Logger(subsystem: subsystem, category: "api")
     static let permissions = Logger(subsystem: subsystem, category: "permissions")
     static let hotkey = Logger(subsystem: subsystem, category: "hotkey")
+    static let stick = Logger(subsystem: subsystem, category: "stick")
     static let pipeline = Logger(subsystem: subsystem, category: "pipeline")
     static let storage = Logger(subsystem: subsystem, category: "storage")
     static let ui = Logger(subsystem: subsystem, category: "ui")

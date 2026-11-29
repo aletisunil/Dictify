@@ -16,6 +16,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let appState = AppState()
     private var indicatorWindow: IndicatorWindow?
     private var keyMonitor: KeyMonitor?
+    private var stickLink: StickLink?
+    private var stickCapture: StickAudioCapture?
+    /// Last value of the Experimental toggle we acted on, so a UserDefaults
+    /// change for some unrelated key does not restart the link.
+    private var stickEnabledApplied: Bool?
     private var pipeline: TranscriptionPipeline?
     private var permissionManager: PermissionManager?
     private var onboardingWindow: NSWindow?
@@ -102,8 +107,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
 
         keyMonitor = KeyMonitor(
-            onRecordingStart: { [weak self] in
-                Task { await self?.pipeline?.startRecording() }
+            onRecordingStart: { [weak self] trigger in
+                // The trigger picks the microphone: the stick's button records
+                // from the stick, `fn` and the mouse from this Mac.
+                let source: AudioSourceChoice = trigger == .stick ? .stick : .microphone
+                Task { await self?.pipeline?.startRecording(from: source) }
             },
             onRecordingStop: { [weak self] in
                 Task { await self?.pipeline?.stopRecording() }
@@ -112,6 +120,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Task { await self?.pipeline?.cancelRecording() }
             }
         )
+
+        // The VoiceStick's button is a third trigger into the same recording
+        // session as `fn`, and its microphone is a second capture source. The
+        // device gates its own capture on the button, so audio frames arrive
+        // whether or not we asked - the capture object keeps them either way.
+        let stickLink = StickLink()
+        let stickCapture = StickAudioCapture()
+        if stickCapture == nil {
+            Log.stick.error("no Opus decoder - the stick's button will record from this Mac's microphone")
+        }
+        stickLink.onButton = { [weak self] id, isDown in
+            guard id == "primary" else { return }
+            self?.keyMonitor?.setStickTrigger(pressed: isDown)
+        }
+        stickLink.onAudioFrame = { frame in
+            stickCapture?.receive(frame)
+        }
+        stickLink.onStateChange = { [weak self] state in
+            Log.stick.notice("link state: \(String(describing: state), privacy: .public)")
+            guard let self else { return }
+            self.appState.stickState = state
+            self.appState.stickFirmware = stickLink.firmwareVersion
+            if let caps = stickLink.audioCapabilities,
+               let rate = caps.sampleRates.first, let frameMs = caps.frameMs.first {
+                self.appState.stickAudioSummary =
+                    "\(caps.codecs.first?.capitalized ?? "PCM"), \(rate / 1000) kHz mono, \(frameMs) ms frames"
+            }
+            // Hand the source over only while the link is usable, so a dictation
+            // started after a disconnect falls back to the microphone.
+            let source: AudioCaptureSource? = state.isReady ? stickCapture : nil
+            Task { await self.pipeline?.setStickCapture(source) }
+        }
+        stickLink.onBatteryChange = { [weak self] battery in
+            self?.appState.stickBatteryPercent = battery.percent
+            self?.appState.stickCharging = battery.charging
+        }
+        self.stickLink = stickLink
+        self.stickCapture = stickCapture
 
         // A login-item / restore launch is not a "default" launch. When the app
         // auto-starts at login we stay quietly in the menu bar instead of
@@ -130,6 +176,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showInDock=\(self.appState.settings.showInDock, privacy: .public) \
             launchAtLogin=\(self.appState.settings.launchAtLogin, privacy: .public)
             """)
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.syncStickEnabled() }
+            }
+            .store(in: &cancellables)
+
         decideLaunchFlow(isLoginLaunch: isLoginLaunch)
     }
 
@@ -446,6 +499,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Starts or stops the VoiceStick link to match the Experimental toggle.
+    /// Safe to call repeatedly; it acts only when the setting actually changed.
+    @MainActor
+    private func syncStickEnabled() {
+        guard permissionManager?.allPermissionsGranted == true else { return }
+        let enabled = appState.settings.stickEnabled
+        guard stickEnabledApplied != enabled else { return }
+        // The first call applies the stored setting; later ones are the user
+        // actually flipping the toggle. Only a flip is worth logging - the
+        // feature is off by default, so logging the first application would
+        // claim a change on every launch.
+        let isFirstApplication = stickEnabledApplied == nil
+        stickEnabledApplied = enabled
+
+        if enabled {
+            if !isFirstApplication { Log.stick.notice("link enabled in Experimental settings") }
+            stickLink?.start()
+        } else {
+            stickLink?.stop()
+            appState.stickState = .stopped
+            appState.stickBatteryPercent = nil
+            Task { await pipeline?.setStickCapture(nil) }
+            if !isFirstApplication { Log.stick.notice("link disabled in Experimental settings") }
+        }
+    }
+
     @MainActor
     private func startKeyMonitor() {
         guard permissionManager?.allPermissionsGranted == true else {
@@ -469,6 +548,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
+
+        syncStickEnabled()
 
         // Permissions granted and the hotkey is live — front-load the CoreAudio
         // graph so the first dictation doesn't pay the engine cold start.

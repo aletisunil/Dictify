@@ -1,0 +1,5 @@
+01:02:00 Dictify Debug [stick] link disabled in Experimental settings
+01:02:01 Dictify Debug [stick] scanning for a VoiceStick
+01:02:03 Dictify Debug [stick] found VS-0042 at rssi -55
+01:02:09 Dictify Debug [stick] audio stream 9 up at 16000 Hz, 60 ms frames
+01:05:00 Dictify Debug [stick] link enabled in Experimental settings

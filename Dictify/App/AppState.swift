@@ -45,6 +45,16 @@ final class AppState: ObservableObject {
     /// (e.g. macOS revoked Accessibility). Drives the in-popover re-grant banner.
     @Published var permissionReGrantNeeded = false
 
+    // MARK: VoiceStick (experimental)
+
+    /// Live state of the Bluetooth push-to-talk device, mirrored for the
+    /// Experimental settings page. Written only by AppDelegate.
+    @Published var stickState: StickLink.State = .stopped
+    @Published var stickFirmware: String?
+    @Published var stickAudioSummary: String?
+    @Published var stickBatteryPercent: Int?
+    @Published var stickCharging = false
+
     var dictionaryStore: DictionaryStore? {
         didSet {
             dictionaryStoreCancellable = dictionaryStore?.objectWillChange

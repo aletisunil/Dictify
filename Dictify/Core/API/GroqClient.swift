@@ -61,6 +61,23 @@ final class GroqClient: @unchecked Sendable {
                 switch httpResponse.statusCode {
                 case 200...299:
                     Log.api.notice("\(method, privacy: .public) \(path, privacy: .public) → \(httpResponse.statusCode, privacy: .public) in \(elapsedMs, privacy: .public)ms (attempt \(attempt + 1, privacy: .public))")
+                    // Groq reports its quota in response headers. A slow 200 (as
+                    // opposed to a 429) is how an account near its audio-seconds
+                    // allowance behaves, so the numbers below are the difference
+                    // between "the service is throttling us" and "we are slow".
+                    let quotaHeaders = [
+                        "x-ratelimit-limit-audio-seconds", "x-ratelimit-remaining-audio-seconds",
+                        "x-ratelimit-reset-audio-seconds", "x-ratelimit-limit-requests",
+                        "x-ratelimit-remaining-requests", "x-ratelimit-reset-requests",
+                        "retry-after", "x-groq-region",
+                    ]
+                    let quota = quotaHeaders.compactMap { name -> String? in
+                        guard let value = httpResponse.value(forHTTPHeaderField: name) else { return nil }
+                        return "\(name.replacingOccurrences(of: "x-ratelimit-", with: ""))=\(value)"
+                    }
+                    if !quota.isEmpty {
+                        Log.api.notice("\(path, privacy: .public) quota: \(quota.joined(separator: " "), privacy: .public)")
+                    }
                     return (data, httpResponse)
                 case 401:
                     Log.api.error("\(method, privacy: .public) \(path, privacy: .public) → 401 unauthorized (check API key)")

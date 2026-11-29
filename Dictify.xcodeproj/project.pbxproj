@@ -11,6 +11,11 @@
 		A10000002 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000002 /* AppDelegate.swift */; };
 		A10000003 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000003 /* AppState.swift */; };
 		A10000004 /* KeyMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000004 /* KeyMonitor.swift */; };
+		A100000A1 /* StickProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000A1 /* StickProtocol.swift */; };
+		A100000A2 /* StickLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000A2 /* StickLink.swift */; };
+		A100000A3 /* AudioCaptureSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000A3 /* AudioCaptureSource.swift */; };
+		A100000A4 /* StickAudioCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000A4 /* StickAudioCapture.swift */; };
+		A100000A5 /* ExperimentalSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000A5 /* ExperimentalSettingsView.swift */; };
 		A10000005 /* AudioEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000005 /* AudioEngine.swift */; };
 		A10000006 /* AudioLevelProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000006 /* AudioLevelProvider.swift */; };
 		A10000007 /* GroqClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000007 /* GroqClient.swift */; };
@@ -89,6 +94,11 @@
 		B10000002 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		B10000003 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		B10000004 /* KeyMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyMonitor.swift; sourceTree = "<group>"; };
+		B100000A1 /* StickProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StickProtocol.swift; sourceTree = "<group>"; };
+		B100000A2 /* StickLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StickLink.swift; sourceTree = "<group>"; };
+		B100000A3 /* AudioCaptureSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioCaptureSource.swift; sourceTree = "<group>"; };
+		B100000A4 /* StickAudioCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StickAudioCapture.swift; sourceTree = "<group>"; };
+		B100000A5 /* ExperimentalSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExperimentalSettingsView.swift; sourceTree = "<group>"; };
 		B10000005 /* AudioEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioEngine.swift; sourceTree = "<group>"; };
 		B10000006 /* AudioLevelProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioLevelProvider.swift; sourceTree = "<group>"; };
 		B10000007 /* GroqClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroqClient.swift; sourceTree = "<group>"; };
@@ -213,8 +223,19 @@
 				D10000020 /* Pipeline */,
 				D10000021 /* Context */,
 				D10000022 /* Learning */,
+				D100000A1 /* Stick */,
 			);
 			path = Core;
+			sourceTree = "<group>";
+		};
+		D100000A1 /* Stick */ = {
+			isa = PBXGroup;
+			children = (
+				B100000A1 /* StickProtocol.swift */,
+				B100000A2 /* StickLink.swift */,
+				B100000A4 /* StickAudioCapture.swift */,
+			);
+			path = Stick;
 			sourceTree = "<group>";
 		};
 		D10000005 /* HotKey */ = {
@@ -229,6 +250,7 @@
 			isa = PBXGroup;
 			children = (
 				B10000005 /* AudioEngine.swift */,
+				B100000A3 /* AudioCaptureSource.swift */,
 				B10000090 /* MediaPlaybackController.swift */,
 				B10000006 /* AudioLevelProvider.swift */,
 			);
@@ -327,6 +349,7 @@
 				B10000030 /* DictionarySettingsView.swift */,
 				B10000031 /* SnippetsSettingsView.swift */,
 				B10000032 /* APISettingsView.swift */,
+				B100000A5 /* ExperimentalSettingsView.swift */,
 				B10000033 /* AboutSettingsView.swift */,
 			);
 			path = Settings;
@@ -524,6 +547,11 @@
 				A10000003 /* AppState.swift in Sources */,
 				A10000091 /* UpdaterManager.swift in Sources */,
 				A10000004 /* KeyMonitor.swift in Sources */,
+				A100000A1 /* StickProtocol.swift in Sources */,
+				A100000A2 /* StickLink.swift in Sources */,
+				A100000A3 /* AudioCaptureSource.swift in Sources */,
+				A100000A4 /* StickAudioCapture.swift in Sources */,
+				A100000A5 /* ExperimentalSettingsView.swift in Sources */,
 				A10000005 /* AudioEngine.swift in Sources */,
 				A10000090 /* MediaPlaybackController.swift in Sources */,
 				A10000006 /* AudioLevelProvider.swift in Sources */,

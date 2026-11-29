@@ -19,6 +19,15 @@ final class DictifySettings {
         set { defaults.set(newValue, forKey: "refinementEnabled") }
     }
 
+    /// Experimental: use a paired VoiceStick (ESP32) as a trigger and microphone.
+    var stickEnabled: Bool {
+        // Off by default: the feature is Experimental, and enabling it asks
+        // for Bluetooth permission. A user with no VoiceStick should never
+        // see that prompt, so turning it on is a deliberate act.
+        get { defaults.object(forKey: "stickEnabled") as? Bool ?? false }
+        set { defaults.set(newValue, forKey: "stickEnabled") }
+    }
+
     var launchAtLogin: Bool {
         get { defaults.bool(forKey: "launchAtLogin") }
         set { defaults.set(newValue, forKey: "launchAtLogin") }

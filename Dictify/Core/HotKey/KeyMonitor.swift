@@ -16,8 +16,9 @@ final class KeyMonitor {
 
     /// Identifies which input started a hold. Tracked as a set so overlapping
     /// holds (e.g. fn pressed, then middle-click) don't stop recording until the
-    /// last source is released.
-    private enum TriggerSource { case modifier, mouse }
+    /// last source is released. The source that opened a session is reported to
+    /// `onRecordingStart`, because it decides which microphone to record from.
+    enum TriggerSource { case modifier, mouse, stick }
 
     private var globalMonitor: Any?
     private var localMonitor: Any?
@@ -30,11 +31,11 @@ final class KeyMonitor {
     private var middleMouseEnabled: Bool = KeyMonitor.loadMiddleMouseEnabled()
     private var defaultsObserver: NSObjectProtocol?
 
-    private let onRecordingStart: () -> Void
+    private let onRecordingStart: (TriggerSource) -> Void
     private let onRecordingStop: () -> Void
     private let onRecordingCancel: () -> Void
 
-    init(onRecordingStart: @escaping () -> Void,
+    init(onRecordingStart: @escaping (TriggerSource) -> Void,
          onRecordingStop: @escaping () -> Void,
          onRecordingCancel: @escaping () -> Void) {
         self.onRecordingStart = onRecordingStart
@@ -186,8 +187,16 @@ final class KeyMonitor {
         updateRecordingState(.mouse, pressed: event.type == .otherMouseDown)
     }
 
-    /// Shared press/release transition used by both the modifier-key and
-    /// middle-mouse handlers. Both triggers feed one recording session: it starts
+    /// Called when the physical button on a connected VoiceStick is pressed
+    /// or released. It joins the modifier key and middle mouse as a third
+    /// trigger source, so holding two at once still records one session and the
+    /// tap/hold threshold applies the same way.
+    func setStickTrigger(pressed: Bool) {
+        updateRecordingState(.stick, pressed: pressed)
+    }
+
+    /// Shared press/release transition used by the modifier-key, middle-mouse
+    /// and VoiceStick handlers. Both triggers feed one recording session: it starts
     /// when the first source presses and stops when the last source releases, so
     /// the two can overlap freely. A release shorter than the tap/hold threshold
     /// is treated as an accidental tap and cancels instead of transcribing.
@@ -210,7 +219,7 @@ final class KeyMonitor {
             // "Engine started" (audio) log lines to measure trigger→feedback.
             Log.hotkey.notice("Trigger pressed")
             Log.pipelineSignpost.emitEvent("trigger-press")
-            onRecordingStart()
+            onRecordingStart(source)
         } else if !isActive && wasActive && isRecording {
             isRecording = false
             let elapsed = fnPressTime.map { Date().timeIntervalSince($0) } ?? 0

@@ -396,8 +396,17 @@ final class AudioEngine: @unchecked Sendable {
         guard !isOverflowed else { return }
         guard let targetFormat = targetFormat else { return }
 
-        let inputFormat = buffer.format
-        guard inputFormat.sampleRate > 0 else { return }
+        guard buffer.format.sampleRate > 0 else { return }
+
+        // Mix a multi-channel input down to mono before conversion, rather than
+        // letting AVAudioConverter do it. It has no downmix for an arbitrary
+        // channel count, and an explicit channel map can only *pick* one
+        // channel: on the MacBook Pro's 3-microphone array channel 0 is a raw
+        // element roughly 200x quieter than the mixed signal, which left
+        // dictation technically working but with almost no headroom. Averaging
+        // the elements keeps the level and partially cancels incoherent noise.
+        let source = Self.downmixedToMono(buffer) ?? buffer
+        let inputFormat = source.format
 
         // Build (or rebuild) the converter from the buffer's *actual* format. The
         // live input rate can differ from what the node reported at install time —
@@ -412,6 +421,14 @@ final class AudioEngine: @unchecked Sendable {
                 fireInterruption(.conversionFailed("Unsupported input format"))
                 return
             }
+            // Fallback for a buffer `downmixedToMono` could not handle (not
+            // 32-bit float, or interleaved). Without a map, a mismatched
+            // channel count converts every sample to zero and reports no error
+            // at all, so a map is still better than nothing here.
+            if inputFormat.channelCount != targetFormat.channelCount {
+                newConverter.channelMap = (0..<Int(targetFormat.channelCount)).map { NSNumber(value: $0) }
+            }
+            Log.audio.notice("Converter built: \(inputFormat.channelCount, privacy: .public) ch @ \(inputFormat.sampleRate, privacy: .public) Hz -> \(targetFormat.channelCount, privacy: .public) ch @ \(targetFormat.sampleRate, privacy: .public) Hz, channelMap \(newConverter.channelMap, privacy: .public)")
             stateQueue.sync {
                 currentConverter = newConverter
                 currentInputFormat = inputFormat
@@ -420,7 +437,7 @@ final class AudioEngine: @unchecked Sendable {
         }
 
         let frameCapacity = AVAudioFrameCount(
-            max(1, ceil(Double(buffer.frameLength) * self.targetSampleRate / inputFormat.sampleRate))
+            max(1, ceil(Double(source.frameLength) * self.targetSampleRate / inputFormat.sampleRate))
         )
         guard let converted = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: frameCapacity) else {
             return
@@ -429,7 +446,7 @@ final class AudioEngine: @unchecked Sendable {
         var error: NSError?
         converter.convert(to: converted, error: &error) { _, outStatus in
             outStatus.pointee = .haveData
-            return buffer
+            return source
         }
 
         if let error = error {
@@ -468,6 +485,36 @@ final class AudioEngine: @unchecked Sendable {
         Task { @MainActor in
             levelCallback(levels)
         }
+    }
+
+    /// Averages every channel of a float, non-interleaved buffer into one.
+    ///
+    /// Returns nil when the buffer is already mono or is not in a layout we can
+    /// mix (the caller then falls back to the converter's channel map).
+    private static func downmixedToMono(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        let channels = Int(buffer.format.channelCount)
+        guard channels > 1,
+              buffer.format.commonFormat == .pcmFormatFloat32,
+              !buffer.format.isInterleaved,
+              let input = buffer.floatChannelData,
+              let monoFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32,
+                                             sampleRate: buffer.format.sampleRate,
+                                             channels: 1,
+                                             interleaved: false),
+              let mono = AVAudioPCMBuffer(pcmFormat: monoFormat,
+                                          frameCapacity: buffer.frameCapacity),
+              let output = mono.floatChannelData
+        else { return nil }
+
+        let frames = Int(buffer.frameLength)
+        let scale = 1 / Float(channels)
+        for frame in 0..<frames {
+            var sum: Float = 0
+            for channel in 0..<channels { sum += input[channel][frame] }
+            output[0][frame] = sum * scale
+        }
+        mono.frameLength = buffer.frameLength
+        return mono
     }
 
     private func fireInterruption(_ reason: AudioEngineInterruption) {

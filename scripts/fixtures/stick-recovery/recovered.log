@@ -1,0 +1,16 @@
+01:00:00 Dictify Debug [stick] link enabled in Experimental settings
+01:00:00 Dictify Debug [stick] found VS-0042 at rssi -55
+01:00:01 Dictify Debug [stick] button primary down
+01:00:01 Dictify Debug [hotkey] Trigger pressed
+01:00:05 Dictify Debug [stick] disconnected: clean
+01:00:05 Dictify Debug [stick] releasing held button primary
+01:00:06 Dictify Debug [api] POST audio/transcriptions -> 200 in 412ms
+01:02:00 Dictify Debug [stick] link disabled in Experimental settings
+01:02:30 Dictify Debug [stick] link enabled in Experimental settings
+01:02:31 Dictify Debug [stick] scanning for a VoiceStick
+01:02:33 Dictify Debug [stick] found VS-0042 at rssi -55
+01:02:39 Dictify Debug [stick] input stream 7 up, renewing every 5.0s
+01:03:00 Dictify Debug [stick] stream closed: lease_expired
+01:03:05 Dictify Debug [stick] audio stream 9 up at 16000 Hz, 60 ms frames
+01:04:00 Dictify Debug [stick] bring-up stalled (device.get_info went unanswered) - dropping the link to retry
+01:04:02 Dictify Debug [stick] scanning for a VoiceStick
