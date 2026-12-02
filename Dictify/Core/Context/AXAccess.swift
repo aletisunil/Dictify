@@ -86,6 +86,16 @@ enum AXAccess {
         return isElectron(pid: pid)
     }
 
+    /// True when the app's focused element can be trusted to say what has
+    /// keyboard focus. Chromium browsers and Electron apps only build their
+    /// page tree for a client that asks for it, and the editors built on VS
+    /// Code are never asked (see `needsPageAccessibility`), so there a focused
+    /// element that is not editable - or missing altogether - says nothing
+    /// about where a keystroke would land.
+    static func exposesFocusReliably(pid: pid_t, bundleID: String?) -> Bool {
+        !matches(bundleID, chromiumPrefixes) && !isElectron(pid: pid)
+    }
+
     private static let electronCache = OSAllocatedUnfairLock(initialState: [String: Bool]())
 
     /// Electron apps ship "Electron Framework.framework"; their bundle IDs

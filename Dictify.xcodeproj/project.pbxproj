@@ -32,6 +32,8 @@
 		A10000010 /* APIError.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000010 /* APIError.swift */; };
 		A10000011 /* AccessibilityInserter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000011 /* AccessibilityInserter.swift */; };
 		A10000012 /* ClipboardPaster.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000012 /* ClipboardPaster.swift */; };
+		A100000B1 /* PasteboardStash.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000B1 /* PasteboardStash.swift */; };
+		A100000B2 /* PasteVerifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000B2 /* PasteVerifier.swift */; };
 		A10000013 /* PermissionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000013 /* PermissionManager.swift */; };
 		A10000014 /* TranscriptionPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000014 /* TranscriptionPipeline.swift */; };
 		A10000015 /* DictionaryEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000015 /* DictionaryEntry.swift */; };
@@ -115,6 +117,8 @@
 		B10000010 /* APIError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIError.swift; sourceTree = "<group>"; };
 		B10000011 /* AccessibilityInserter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessibilityInserter.swift; sourceTree = "<group>"; };
 		B10000012 /* ClipboardPaster.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardPaster.swift; sourceTree = "<group>"; };
+		B100000B1 /* PasteboardStash.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasteboardStash.swift; sourceTree = "<group>"; };
+		B100000B2 /* PasteVerifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasteVerifier.swift; sourceTree = "<group>"; };
 		B10000013 /* PermissionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionManager.swift; sourceTree = "<group>"; };
 		B10000014 /* TranscriptionPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptionPipeline.swift; sourceTree = "<group>"; };
 		B10000015 /* DictionaryEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictionaryEntry.swift; sourceTree = "<group>"; };
@@ -274,6 +278,8 @@
 			children = (
 				B10000011 /* AccessibilityInserter.swift */,
 				B10000012 /* ClipboardPaster.swift */,
+				B100000B1 /* PasteboardStash.swift */,
+				B100000B2 /* PasteVerifier.swift */,
 			);
 			path = TextInsertion;
 			sourceTree = "<group>";
@@ -562,6 +568,8 @@
 				A10000010 /* APIError.swift in Sources */,
 				A10000011 /* AccessibilityInserter.swift in Sources */,
 				A10000012 /* ClipboardPaster.swift in Sources */,
+				A100000B1 /* PasteboardStash.swift in Sources */,
+				A100000B2 /* PasteVerifier.swift in Sources */,
 				A10000013 /* PermissionManager.swift in Sources */,
 				A10000014 /* TranscriptionPipeline.swift in Sources */,
 				A10000095 /* TargetContext.swift in Sources */,

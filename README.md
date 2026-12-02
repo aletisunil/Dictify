@@ -54,7 +54,8 @@ Paste your key once - Dictify stores it in the macOS Keychain and verifies it wi
 ### The rest
 
 - **Pause media while dictating** - currently-playing audio/video is paused when you start dictating and resumed after, so your music never bleeds into a recording.
-- **Direct text insertion** - uses macOS Accessibility APIs to type into any text field; falls back to paste if a field is read-only.
+- **Direct text insertion** - uses macOS Accessibility APIs to type into any text field; falls back to a paste where that is not possible.
+- **Nothing is ever lost** - if a dictation cannot reach a text box (nothing editable is focused, a password field, a blocked keystroke), it is left on the clipboard so `⌘V` has it, for five minutes. The copy is marked concealed, so clipboard managers skip it, and your own clipboard comes back when the five minutes are up.
 - **Configurable activation** - choose `fn`, record any custom key/combo, or enable the middle-mouse button as an extra trigger. Adjust the tap-vs-hold threshold to taste.
 - **Microphone selection** - pick which input device Dictify records from, or follow the system default.
 - **Appearance** - follow the system look, or force Light (Dictify's cream palette) / Dark.

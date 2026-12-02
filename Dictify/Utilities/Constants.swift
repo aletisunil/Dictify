@@ -29,6 +29,15 @@ enum Constants {
         static let tapHoldThreshold: TimeInterval = 0.2
     }
 
+    enum Clipboard {
+        /// How long a dictation that could not be inserted stays on the
+        /// clipboard for the user to paste by hand. Long enough to switch to
+        /// the right field and press ⌘V, short enough that a transcription is
+        /// not still sitting there much later. Also the hard ceiling on any
+        /// Dictify pasteboard write; see `PasteboardStash`.
+        static let parkDuration: TimeInterval = 5 * 60
+    }
+
     enum Keychain {
         static let service = "com.dictify.api"
         static let apiKeyAccount = "groq-api-key"

@@ -352,6 +352,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mediaController?.resumeOnTerminate()
         // Nor a browser's page accessibility tree on for good.
         PageAccessibility.shared.restoreAll()
+        // Nor a parked dictation on the clipboard: nothing would be left to
+        // put the user's own clipboard back. The transcription stays in
+        // History either way.
+        PasteboardStash.shared.restoreOnTerminate()
         appState.dictionaryStore?.flush()
         mediaController?.invalidate()
         keyMonitor?.invalidate()

@@ -723,8 +723,15 @@ actor TranscriptionPipeline {
         // Fallback to clipboard paste — works with Electron apps (WhatsApp, Slack, etc.)
         let paster = clipboardPaster
         let diagnostics = insertionResult.diagnostics
+        let state = appState
         let pasteOutcome: ClipboardPasteOutcome = await MainActor.run {
-            paster.paste(text, diagnostics: diagnostics)
+            // The paste may still go nowhere - a file list or a canvas has
+            // focus, the host drops the keystroke. That verdict only arrives
+            // about 1.5 seconds from now, after this dictation has finished, so
+            // the text is parked and the hint shown from here.
+            paster.paste(text, diagnostics: diagnostics) {
+                Self.announceParkedDictation(state)
+            }
         }
 
         switch pasteOutcome {
@@ -734,36 +741,56 @@ actor TranscriptionPipeline {
             }
             return true
         case .skippedSecureField, .postEventDenied:
+            // Nothing was pasted and nothing will be. Park the dictation so
+            // ⌘V still has it, and say why it has to be by hand.
             await MainActor.run {
-                Self.presentInsertionFailureAlert(text: text, outcome: pasteOutcome)
+                let parked = PasteboardStash.shared.park(text)
+                Self.presentInsertionFailureAlert(outcome: pasteOutcome, parked: parked)
             }
             return false
         }
     }
 
+    /// Tells the user a dictation is waiting on the clipboard. Non-modal: the
+    /// floating indicator carries it, so the hint never steals the focus the
+    /// user needs to paste into.
     @MainActor
-    private static func presentInsertionFailureAlert(text: String, outcome: ClipboardPasteOutcome) {
+    private static func announceParkedDictation(_ appState: AppState) {
+        // A new dictation may already be under way; its state owns the
+        // indicator now.
+        guard appState.pipelineState == .idle else { return }
+        appState.pipelineState = .error("Not inserted - press ⌘V")
+        appState.playSound("Basso")
+        NSAccessibility.post(
+            element: NSApp as Any,
+            notification: .announcementRequested,
+            userInfo: [
+                .announcement: "Dictation not inserted. Press Command V to paste it.",
+                .priority: NSAccessibilityPriorityLevel.high.rawValue
+            ]
+        )
+    }
+
+    @MainActor
+    private static func presentInsertionFailureAlert(outcome: ClipboardPasteOutcome, parked: Bool) {
+        let minutes = Int(Constants.Clipboard.parkDuration / 60)
+        let onClipboard = parked
+            ? " It is on the clipboard for the next \(minutes) minutes - press ⌘V where you want it."
+            : " It is in Dictify's history."
         let alert = NSAlert()
         switch outcome {
         case .skippedSecureField:
-            alert.messageText = "Couldn't insert text"
-            alert.informativeText = "Dictify won't paste into a password or secure field. Your transcription is copied below — paste it manually if needed."
+            alert.messageText = "Dictation not inserted"
+            alert.informativeText = "Dictify never pastes into a password or secure field." + onClipboard
         case .postEventDenied:
-            alert.messageText = "Couldn't insert text"
-            alert.informativeText = "macOS blocked the paste keystroke. Your transcription is copied below — paste it manually with ⌘V."
+            alert.messageText = "Dictation not inserted"
+            alert.informativeText = "macOS blocked the paste keystroke." + onClipboard
         case .success:
             return
         }
         alert.alertStyle = .warning
-        alert.addButton(withTitle: "Copy to Clipboard")
-        alert.addButton(withTitle: "Dismiss")
-
-        let response = alert.runModal()
-        if response == .alertFirstButtonReturn {
-            let pb = NSPasteboard.general
-            pb.clearContents()
-            pb.setString(text, forType: .string)
-        }
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
     }
 
     /// Maps the user-facing speed mode to the Groq model name.
