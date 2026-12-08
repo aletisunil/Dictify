@@ -1,11 +1,38 @@
 import Cocoa
+import os
+
+/// When another app first asked the pasteboard for a dictation Dictify put
+/// there.
+///
+/// The dictation is written lazily: the pasteboard holds only a promise, and
+/// macOS asks Dictify for the text the moment an app reads it. A ⌘V that a
+/// text box takes is such a read; a ⌘V that no app reads went nowhere. The
+/// reverse does not hold: Chrome reads the clipboard on every ⌘V, even with
+/// only the page focused, so a read proves an app looked, not that the text
+/// went in. `PasteVerifier` weighs it against the focus.
+///
+/// One-shot: macOS keeps the text once it has it, so only the first read is
+/// seen. A read by someone else before the ⌘V (a clipboard manager that
+/// ignores the concealed marker) uses that up.
+final class ClipboardReads: Sendable {
+    private let firstRead = OSAllocatedUnfairLock<Date?>(initialState: nil)
+
+    var first: Date? { firstRead.withLock { $0 } }
+
+    fileprivate func record() {
+        firstRead.withLock { if $0 == nil { $0 = Date() } }
+    }
+}
 
 /// Owns the system pasteboard while Dictify borrows it to paste a dictation,
 /// and parks a dictation that never reached the field so the user can paste it
 /// by hand with ⌘V.
 ///
-/// Three rules hold for everything Dictify puts on the pasteboard:
+/// Four rules hold for everything Dictify puts on the pasteboard:
 ///
+/// - **It is written lazily.** The text goes to an app only when that app asks
+///   for it, so `Token.reads` tells whether anything took the paste. See
+///   `ClipboardReads`.
 /// - **It is concealed.** Every write carries the nspasteboard.org
 ///   "concealed" marker, so clipboard managers (Raycast, Alfred, Maccy, Paste)
 ///   skip recording the transcription in their history. Spec:
@@ -25,8 +52,12 @@ final class PasteboardStash {
 
     /// Identifies one takeover. Only the holder can release or keep it: a
     /// newer dictation supersedes the token an older one still holds.
-    struct Token: Equatable {
+    struct Token: Equatable, Sendable {
         fileprivate let id: Int
+        /// When an app first read this dictation off the pasteboard.
+        let reads: ClipboardReads
+
+        static func == (lhs: Token, rhs: Token) -> Bool { lhs.id == rhs.id }
     }
 
     private var nextID = 1
@@ -36,6 +67,9 @@ final class PasteboardStash {
     private var ownedChangeCount = 0
     /// What the user had before Dictify's first write of the current run.
     private var userSnapshot: Snapshot?
+    /// Serves the promised text. Held for as long as the write is ours: a
+    /// parked dictation is only handed over when the user presses ⌘V.
+    private var provider: LazyText?
     private var expiry: Task<Void, Never>?
 
     private init() {}
@@ -51,10 +85,11 @@ final class PasteboardStash {
             userSnapshot = Snapshot(pasteboard)
         }
         pasteboard.clearContents()
-        Self.writeConcealed(text, to: pasteboard)
+        let reads = ClipboardReads()
+        provider = Self.writeConcealed(text, reads: reads, to: pasteboard)
         ownedChangeCount = pasteboard.changeCount
 
-        let token = Token(id: nextID)
+        let token = Token(id: nextID, reads: reads)
         nextID += 1
         owner = token
         arm(token)
@@ -147,18 +182,42 @@ final class PasteboardStash {
     private func forget() {
         owner = nil
         userSnapshot = nil
+        provider = nil
         ownedChangeCount = 0
     }
 
     // MARK: - Writing
 
-    /// Writes `text` alongside the nspasteboard.org "concealed" marker so
-    /// third-party clipboard managers skip recording it.
-    private static func writeConcealed(_ text: String, to pasteboard: NSPasteboard) {
+    /// Promises `text` as a plain string, alongside the nspasteboard.org
+    /// "concealed" marker so third-party clipboard managers skip recording it.
+    /// The marker is written at once: a manager checks the types, and reading
+    /// the type list does not ask for the text.
+    private static func writeConcealed(_ text: String, reads: ClipboardReads, to pasteboard: NSPasteboard) -> LazyText {
+        let provider = LazyText(text: text, reads: reads)
         let item = NSPasteboardItem()
-        item.setString(text, forType: .string)
+        item.setDataProvider(provider, forTypes: [.string])
         item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
         pasteboard.writeObjects([item])
+        return provider
+    }
+
+    /// Hands the text over when an app asks for it, and records that it did.
+    /// macOS calls this on the main thread, while the reading app waits.
+    private final class LazyText: NSObject, NSPasteboardItemDataProvider {
+        private let text: String
+        private let reads: ClipboardReads
+
+        init(text: String, reads: ClipboardReads) {
+            self.text = text
+            self.reads = reads
+        }
+
+        func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+            reads.record()
+            item.setString(text, forType: type)
+        }
+
+        func pasteboardFinishedWithDataProvider(_ pasteboard: NSPasteboard) {}
     }
 
     // MARK: - Snapshot

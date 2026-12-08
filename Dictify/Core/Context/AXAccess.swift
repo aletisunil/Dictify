@@ -140,6 +140,38 @@ enum AXAccess {
         return focused
     }
 
+    /// True when `element` is page content in a Chromium or Electron app and
+    /// nothing in it can take typed text: not a text field, and not inside
+    /// editable content (Chromium marks that with AXEditableAncestor). The
+    /// page itself (AXWebArea), a panel, a button.
+    ///
+    /// A focused element inside the page at all proves the page tree is on:
+    /// with it off these apps report no focused element. Chrome reads the
+    /// clipboard on every ⌘V, even here, so a read cannot tell this case
+    /// apart from a paste that landed - only the focus can.
+    ///
+    /// Walks up to `maxDepth` parents, each one AX call under `timeout`.
+    static func isNonEditablePageContent(_ element: AXUIElement, role: String?, timeout: Float) -> Bool {
+        if let role, editableRoles.contains(role) { return false }
+        if copy(element, "AXEditableAncestor" as CFString) != nil { return false }
+        if role == "AXWebArea" { return true }
+        var current = element
+        for _ in 0..<maxDepth {
+            guard let parent = self.element(current, kAXParentAttribute as CFString, timeout: timeout) else {
+                return false
+            }
+            if self.role(of: parent) == "AXWebArea" { return true }
+            current = parent
+        }
+        return false
+    }
+
+    private static let maxDepth = 40
+
+    static func isEditableRole(_ role: String?) -> Bool {
+        role.map(editableRoles.contains) ?? false
+    }
+
     static func copy(_ element: AXUIElement, _ attribute: CFString) -> CFTypeRef? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute, &value) == .success else { return nil }

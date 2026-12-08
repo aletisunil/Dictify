@@ -53,12 +53,14 @@ final class ClipboardPaster {
             // Let the pasteboard write settle before the keystroke.
             try? await Task.sleep(nanoseconds: 50_000_000)
 
-            // NSPasteboard.changeCount only moves when someone WRITES, so a
-            // paste (a read) is unobservable from here. The field itself is
-            // the only witness: read it before the ⌘V, then watch it.
+            // Two witnesses: the field, read before the ⌘V and watched after
+            // it, and the clipboard, which tells when an app asks for the
+            // lazily written text. See `PasteVerifier`.
             let probe = await PasteVerifier.probe()
+            let postedAt = Date()
             Self.simulatePaste()
-            let verdict = await PasteVerifier.verify(probe)
+            let (verdict, signal) = await PasteVerifier.verify(probe, reads: token.reads, postedAt: postedAt)
+            Log.ui.notice("\(signal.summary, privacy: .public)")
 
             switch verdict {
             case .landed, .unknown:

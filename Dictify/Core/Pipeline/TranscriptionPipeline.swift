@@ -580,9 +580,9 @@ actor TranscriptionPipeline {
             insertion = current.fitted(finalText, refinedFor: snapshot.join)
         }
         finalText = insertion.trimmingCharacters(in: .whitespaces)
-        let inserted = await insertText(insertion)
+        let outcome = await insertText(insertion)
         Log.pipelineSignpost.endInterval("insert", insertState)
-        if inserted, let correctionTarget {
+        if outcome != .notInserted, let correctionTarget {
             startCorrectionWatch(correctionTarget, inserted: insertion, dictation: dictation)
         }
 
@@ -599,7 +599,18 @@ actor TranscriptionPipeline {
             appState.audioLevels = Array(repeating: 0, count: 15)
             appState.recordingElapsed = 0
             appState.playSound("Glass")
+            if outcome == .parkedUnconfirmed {
+                Self.announceParkedDictation(unconfirmed: true)
+            }
         }
+    }
+
+    private enum InsertOutcome {
+        case inserted
+        /// Taken by a field that cannot confirm it, and parked on the
+        /// clipboard as well. See `AccessibilityInserter.InsertionResult`.
+        case parkedUnconfirmed
+        case notInserted
     }
 
     func cancelRecording() async {
@@ -705,8 +716,7 @@ actor TranscriptionPipeline {
         }
     }
 
-    /// Returns true when the text reached the field.
-    private func insertText(_ text: String) async -> Bool {
+    private func insertText(_ text: String) async -> InsertOutcome {
         // Focus-handoff wait is now overlapped with upload + refine in
         // `processCapturedAudio`, so by the time we reach here the target app
         // has regained focus. No fresh sleep needed.
@@ -714,23 +724,29 @@ actor TranscriptionPipeline {
         let insertionResult = await accessibilityInserter.insert(text)
 
         if insertionResult.inserted {
+            if insertionResult.unconfirmed {
+                // The element took the text but shows nothing to confirm it.
+                // A ⌘V on top could insert it twice, so park it without one:
+                // if it went in, nothing is lost; if not, ⌘V has it.
+                let parked = await MainActor.run { PasteboardStash.shared.park(text) }
+                return parked ? .parkedUnconfirmed : .inserted
+            }
             await MainActor.run {
                 AccessibilityInserter.announceInsertionSuccess()
             }
-            return true
+            return .inserted
         }
 
         // Fallback to clipboard paste — works with Electron apps (WhatsApp, Slack, etc.)
         let paster = clipboardPaster
         let diagnostics = insertionResult.diagnostics
-        let state = appState
         let pasteOutcome: ClipboardPasteOutcome = await MainActor.run {
             // The paste may still go nowhere - a file list or a canvas has
             // focus, the host drops the keystroke. That verdict only arrives
             // about 1.5 seconds from now, after this dictation has finished, so
-            // the text is parked and the hint shown from here.
+            // the text is parked from there.
             paster.paste(text, diagnostics: diagnostics) {
-                Self.announceParkedDictation(state)
+                Self.announceParkedDictation()
             }
         }
 
@@ -739,7 +755,7 @@ actor TranscriptionPipeline {
             await MainActor.run {
                 AccessibilityInserter.announceInsertionSuccess()
             }
-            return true
+            return .inserted
         case .skippedSecureField, .postEventDenied:
             // Nothing was pasted and nothing will be. Park the dictation so
             // ⌘V still has it, and say why it has to be by hand.
@@ -747,25 +763,25 @@ actor TranscriptionPipeline {
                 let parked = PasteboardStash.shared.park(text)
                 Self.presentInsertionFailureAlert(outcome: pasteOutcome, parked: parked)
             }
-            return false
+            return .notInserted
         }
     }
 
-    /// Tells the user a dictation is waiting on the clipboard. Non-modal: the
-    /// floating indicator carries it, so the hint never steals the focus the
-    /// user needs to paste into.
+    /// A parked dictation is silent: no message in the indicator and no error
+    /// sound. It simply waits on the clipboard, so ⌘V pastes it (the user
+    /// asked for no alert, 2026-12-07). Only VoiceOver users hear about it,
+    /// since they cannot see that nothing was inserted.
+    ///
+    /// `unconfirmed`: the text may have gone in - the field could not say.
     @MainActor
-    private static func announceParkedDictation(_ appState: AppState) {
-        // A new dictation may already be under way; its state owns the
-        // indicator now.
-        guard appState.pipelineState == .idle else { return }
-        appState.pipelineState = .error("Not inserted - press ⌘V")
-        appState.playSound("Basso")
+    private static func announceParkedDictation(unconfirmed: Bool = false) {
         NSAccessibility.post(
             element: NSApp as Any,
             notification: .announcementRequested,
             userInfo: [
-                .announcement: "Dictation not inserted. Press Command V to paste it.",
+                .announcement: unconfirmed
+                    ? "Dictation may not have been inserted. Press Command V to paste it."
+                    : "Dictation not inserted. Press Command V to paste it.",
                 .priority: NSAccessibilityPriorityLevel.high.rawValue
             ]
         )

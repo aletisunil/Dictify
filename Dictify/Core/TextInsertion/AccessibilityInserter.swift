@@ -5,6 +5,10 @@ import Carbon
 final class AccessibilityInserter: @unchecked Sendable {
     struct InsertionResult {
         let inserted: Bool
+        /// The field accepted the text but shows nothing that could confirm
+        /// it went in: no value and no caret, before or after. Pasting it
+        /// as well could insert it twice, so the caller parks it instead.
+        var unconfirmed = false
         let diagnostics: Diagnostics
     }
 
@@ -137,8 +141,9 @@ final class AccessibilityInserter: @unchecked Sendable {
             try? await Task.sleep(nanoseconds: 50_000_000)
             let verification = Self.verifyInsertion(text, before: snapshotBeforeInsertion, element: axElement)
 
-            if verification.committed {
-                return InsertionResult(inserted: true, diagnostics: diagnostics)
+            if verification != .notCommitted {
+                Self.logInsert(verification, path: "selected text", element: axElement, diagnostics: diagnostics)
+                return InsertionResult(inserted: true, unconfirmed: verification == .unconfirmed, diagnostics: diagnostics)
             }
 
             diagnostics.selectedTextSetError = selectedTextResult
@@ -166,8 +171,9 @@ final class AccessibilityInserter: @unchecked Sendable {
                 try? await Task.sleep(nanoseconds: 50_000_000)
                 let verification = Self.verifyInsertion(text, before: snapshotBeforeInsertion, element: axElement)
 
-                if verification.committed {
-                    return InsertionResult(inserted: true, diagnostics: diagnostics)
+                if verification != .notCommitted {
+                    Self.logInsert(verification, path: "value", element: axElement, diagnostics: diagnostics)
+                    return InsertionResult(inserted: true, unconfirmed: verification == .unconfirmed, diagnostics: diagnostics)
                 }
 
                 diagnostics.valueSetError = setResult
@@ -261,8 +267,28 @@ final class AccessibilityInserter: @unchecked Sendable {
         let selectedRange: CFRange?
     }
 
-    private struct VerificationResult {
-        let committed: Bool
+    private enum Verification: String {
+        /// The caret moved past the text, or the value changed.
+        case committed
+        /// The value or caret can be read and shows no change.
+        case notCommitted
+        /// The element exposes neither value nor caret, so nothing can tell.
+        case unconfirmed
+    }
+
+    /// The focused element is read system-wide, so it can belong to an app
+    /// other than the frontmost one; the log names both.
+    private static func logInsert(_ verification: Verification, path: String, element: AXUIElement, diagnostics: Diagnostics) {
+        var pid: pid_t = 0
+        let owner = AXUIElementGetPid(element, &pid) == .success
+            ? NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? "pid \(pid)"
+            : "unknown"
+        let target = "\(diagnostics.role ?? "no role") in \(owner), front \(diagnostics.frontmostBundleID)"
+        if verification == .unconfirmed {
+            Log.ui.error("Accessibility insert unconfirmed via \(path, privacy: .public) - the element shows no text or caret (\(target, privacy: .public))")
+        } else {
+            Log.ui.notice("Accessibility insert landed via \(path, privacy: .public) (\(target, privacy: .public))")
+        }
     }
 
     private static func textSnapshot(_ element: AXUIElement) -> TextSnapshot {
@@ -293,33 +319,25 @@ final class AccessibilityInserter: @unchecked Sendable {
         return range
     }
 
-    private static func verifyInsertion(_ text: String, before: TextSnapshot, element: AXUIElement) -> VerificationResult {
+    private static func verifyInsertion(_ text: String, before: TextSnapshot, element: AXUIElement) -> Verification {
         let after = textSnapshot(element)
         let insertedLength = text.utf16.count
 
         if let beforeRange = before.selectedRange, let afterRange = after.selectedRange {
             let expectedLocation = beforeRange.location + insertedLength
             if afterRange.location == expectedLocation && afterRange.length == 0 {
-                return VerificationResult(
-                    committed: true
-                )
+                return .committed
             }
         }
 
         if let beforeValue = before.value, let afterValue = after.value, beforeValue != afterValue {
-            return VerificationResult(
-                committed: true
-            )
+            return .committed
         }
 
         if before.selectedRange != nil || before.value != nil || after.selectedRange != nil || after.value != nil {
-            return VerificationResult(
-                committed: false
-            )
+            return .notCommitted
         }
 
-        return VerificationResult(
-            committed: true
-        )
+        return .unconfirmed
     }
 }
