@@ -3,10 +3,12 @@
 # parked on the clipboard instead of being lost, and that a dictation which
 # does reach one leaves the user's clipboard alone.
 #
-# Five scenarios, in the order the clipboard state needs them:
+# Seven scenarios, in the order the clipboard state needs them:
 #
 #   1. accessibility insertion (TextEdit)  text lands, clipboard never touched
 #   2. clipboard paste (browser text area) text lands, clipboard restored
+#  2b. no text box on a web page (Chrome) text parked, ⌘V has it
+#  2c. a page that reads every paste      reported only: what Chrome does
 #   3. clipboard paste (Terminal)          text lands, not the old clipboard
 #   4. nothing focused to take it (Finder) text parked, concealed, ⌘V has it
 #   5. the park expires                    the user's own clipboard comes back
@@ -28,7 +30,9 @@ APP="build-debug/Build/Products/Debug/Dictify Debug.app"
 FIXTURES="scripts/fixtures/clipboard-parking"
 WORK="${TMPDIR:-/tmp}/dictify-clipboard-parking"
 SENTENCE="Please park this dictation on the clipboard"
-KEYWORD="clipboard"
+# Speech to text hears "clipboard" as "click board" at times; "dictation"
+# comes through every time.
+KEYWORD="dictation"
 PARK_SECONDS=$(sed -n 's/.*parkDuration: TimeInterval = \([0-9]*\) \* 60.*/\1/p' Dictify/Utilities/Constants.swift)
 PARK_SECONDS=$(( ${PARK_SECONDS:-5} * 60 ))
 
@@ -87,7 +91,13 @@ trap cleanup EXIT
 
 # Launched straight, not through open(1): open(1) hands the request to
 # LaunchServices, which can start a stale copy of the bundle instead.
-"$PWD/$APP/Contents/MacOS/Dictify Debug" >"$WORK/app.out" 2>&1 &
+#
+# -stickEnabled NO: launched straight, the app is not its own responsible
+# process for privacy checks - whatever started this shell is. When that app
+# has no NSBluetoothAlwaysUsageDescription, the VoiceStick's Bluetooth start
+# aborts Dictify at launch. The argument applies to this process only; the
+# saved setting is left alone.
+"$PWD/$APP/Contents/MacOS/Dictify Debug" -stickEnabled NO >"$WORK/app.out" 2>&1 &
 APP_PID=$!
 APP_STARTED_AT=$(date +%s)
 sleep 6
@@ -132,12 +142,14 @@ focus_app() {   # $1 = app name for AppleScript, $2 = bundle id
 }
 
 # Speaks SENTENCE while the trigger holds the middle button down.
+# $2, optional: "x y" to click at, see trigger.swift. Default: the pointer.
 dictate() {
     local expected_front="$1"
     local front; front=$(frontmost)
     [ "$front" = "$expected_front" ] || die "expected $expected_front in front, found ${front:-nothing} - refusing to dictate into it"
     DICTATION_AT=$(date +%s)
-    "$WORK/trigger" 5 &
+    # shellcheck disable=SC2086 # "x y" splits into two arguments on purpose
+    "$WORK/trigger" 5 ${2:-} &
     local trigger_pid=$!
     sleep 0.9
     say -r 180 "$SENTENCE"
@@ -189,9 +201,15 @@ echo "2. a dictation that lands through a ⌘V (browser text area)"
 cat > "$WORK/field.html" <<'HTML'
 <!doctype html><title>Dictify paste target</title>
 <body style="font:14px -apple-system;padding:40px">
-<textarea autofocus rows="6" cols="60" style="font-size:14px"></textarea>
+<textarea autofocus style="font-size:14px;width:100%;height:70vh;box-sizing:border-box"></textarea>
 </body>
 HTML
+# The text area fills the page and the trigger clicks inside it: a middle
+# click beside it would move Chrome's focus off it (see trigger.swift).
+chrome_field_point() {
+    osascript -e 'tell application "Google Chrome" to get bounds of front window' 2>/dev/null \
+        | awk -F', *' '{ printf "%d %d", ($1+$3)/2, $2+($4-$2)*0.55 }'
+}
 # A throwaway Chrome profile: its own window, no session of the user's
 # restored, and it is quit again at the end.
 CHROME="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -201,7 +219,7 @@ if [ -x "$CHROME" ]; then
     sleep 6
     focus_app "Google Chrome" "com.google.Chrome" || die "Chrome would not come to the front"
     reset_clipboard
-    dictate "com.google.Chrome" || { note "the pipeline never reported an insertion"; fail=$((fail+1)); }
+    dictate "com.google.Chrome" "$(chrome_field_point)" || { note "the pipeline never reported an insertion"; fail=$((fail+1)); }
     field=$("$WORK/axfield")
     note "focused field: $field"
     echo "$field" | grep -qi "text=.*$KEYWORD" && webLanded=1 || webLanded=0
@@ -211,10 +229,70 @@ if [ -x "$CHROME" ]; then
     check "the user's clipboard was put back" "$restored"
     note "clipboard: \"$(pb_text)\""
     logs_since "$DICTATION_AT" | grep -oE "Clipboard paste (landed|unknown|missed) \([^)]*\)" | tail -1 | sed 's/^/        verdict: /'
-    pkill -f "user-data-dir=$WORK/chrome" >/dev/null 2>&1
+    logs_since "$DICTATION_AT" | grep -oE "Clipboard (read|not read)[^$]*" | tail -1 | sed 's/^/        /'
 else
     skipped "a dictation that lands through a \u2318V" "Google Chrome is not installed"
     skipped "the user's clipboard was put back" "Google Chrome is not installed"
+fi
+echo
+
+# ------------------------------- 2b. a web page with no text box (Chrome)
+# The page itself has focus (AXWebArea). Chrome gives no reliable focus to
+# accessibility, so only the clipboard can tell that nothing took the paste.
+# This is how dictations were lost on YouTube and ChatGPT pages in 1.33.
+echo "2b. a dictation with no text box on a web page (Chrome)"
+if [ -x "$CHROME" ]; then
+    cat > "$WORK/page.html" <<'HTML'
+<!doctype html><title>Dictify no text box</title>
+<body style="font:14px -apple-system;padding:40px"><p>Nothing here takes text.</p></body>
+HTML
+    "$CHROME" --user-data-dir="$WORK/chrome" --new-window "$WORK/page.html" >/dev/null 2>&1 &
+    sleep 4
+    focus_app "Google Chrome" "com.google.Chrome" || die "Chrome would not come to the front"
+    reset_clipboard
+    dictate "com.google.Chrome" || { note "the pipeline never reported an insertion"; fail=$((fail+1)); }
+    note "focused: $("$WORK/axfield")"
+    logs_since "$DICTATION_AT" | grep -oE "Clipboard paste (landed|unknown|missed)[^$]*" | tail -1 | sed 's/^/        /'
+    logs_since "$DICTATION_AT" | grep -oE "Clipboard (read|not read)[^$]*" | tail -1 | sed 's/^/        /'
+    logs_since "$DICTATION_AT" | grep -q "Dictation parked on the clipboard" && webParked=1 || webParked=0
+    check "the dictation was parked" "$webParked"
+    echo "$(pb_text)" | grep -qi "$KEYWORD" && webHasText=1 || webHasText=0
+    check "\u2318V would paste the dictation" "$webHasText"
+    note "clipboard: \"$(pb_text)\""
+else
+    skipped "the dictation was parked" "Google Chrome is not installed"
+    skipped "\u2318V would paste the dictation" "Google Chrome is not installed"
+fi
+echo
+
+# ------------------ 2c. a web page that reads every paste, no text box (Chrome)
+# Some pages (ChatGPT, for pasted files) listen for paste on the whole
+# document. Such a page reads the clipboard without inserting anything, so
+# the clipboard alone would call this a paste that landed. Reported, not
+# judged: it records what Chrome does so the limit is known.
+echo "2c. a web page that reads every paste, with no text box (Chrome)"
+if [ -x "$CHROME" ]; then
+    cat > "$WORK/listener.html" <<'HTML'
+<!doctype html><title>Dictify paste listener</title>
+<body style="font:14px -apple-system;padding:40px"><p id="out">No paste yet.</p>
+<script>
+document.addEventListener('paste', e => {
+  const text = e.clipboardData.getData('text/plain');
+  document.title = 'pasted ' + text.length;
+  document.getElementById('out').textContent = 'The page read ' + text.length + ' characters.';
+});
+</script></body>
+HTML
+    "$CHROME" --user-data-dir="$WORK/chrome" --new-window "$WORK/listener.html" >/dev/null 2>&1 &
+    sleep 4
+    focus_app "Google Chrome" "com.google.Chrome" || die "Chrome would not come to the front"
+    reset_clipboard
+    dictate "com.google.Chrome" || { note "the pipeline never reported an insertion"; fail=$((fail+1)); }
+    note "page title: $(osascript -e 'tell application "Google Chrome" to get title of active tab of front window' 2>/dev/null)"
+    logs_since "$DICTATION_AT" | grep -oE "Clipboard paste (landed|unknown|missed)[^$]*" | tail -1 | sed 's/^/        /'
+    logs_since "$DICTATION_AT" | grep -oE "Clipboard (read|not read)[^$]*" | tail -1 | sed 's/^/        /'
+    note "clipboard: \"$(pb_text)\""
+    pkill -f "user-data-dir=$WORK/chrome" >/dev/null 2>&1
 fi
 echo
 
@@ -258,10 +336,13 @@ dictate "com.apple.finder" || { note "the pipeline never reported an insertion";
 parked_text=$(pb_text)
 note "clipboard: \"$parked_text\""
 note "focused: $("$WORK/axfield")"
-logs_since "$DICTATION_AT" | grep -oE "Clipboard paste (landed|unknown|missed)[^$]*" | tail -1 | sed 's/^/        /'
+logs_since "$DICTATION_AT" | grep -oE "(Clipboard paste (landed|unknown|missed)|Accessibility insert [a-z]+ via [a-z ]+)[^$]*" | tail -1 | sed 's/^/        /'
 
-logs_since "$DICTATION_AT" | grep -q "Clipboard paste missed" && sawMiss=1 || sawMiss=0
-check "the paste was seen to go nowhere" "$sawMiss"
+# Either path proves it: Finder's file list takes the accessibility write
+# and shows nothing (unconfirmed, parked without a ⌘V), or the ⌘V is seen
+# to go nowhere.
+logs_since "$DICTATION_AT" | grep -qE "Clipboard paste missed|Accessibility insert unconfirmed" && sawMiss=1 || sawMiss=0
+check "the dictation was seen not to reach a field" "$sawMiss"
 logs_since "$DICTATION_AT" | grep -q "Dictation parked on the clipboard" && sawPark=1 || sawPark=0
 check "the dictation was parked" "$sawPark"
 echo "$parked_text" | grep -qi "$KEYWORD" && hasText=1 || hasText=0

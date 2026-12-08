@@ -5,11 +5,19 @@
 // CGEvents posted to .cghidEventTap (synthetic `fn` presses are not usable).
 // Needs `middleMouseEnabled` on, which is the default.
 //
-// Usage: trigger <hold-seconds>
+// The monitor is passive, so the click also reaches whatever is under the
+// pointer, as a real middle click does. On a web page, Chrome moves focus to
+// what was clicked: a click beside a text area takes its focus away. Pass a
+// point on the field to click where a user dictating into it would.
+//
+// Usage: trigger <hold-seconds> [<x> <y>]   (global points, top-left origin)
 import Cocoa
 
-let hold = Double(CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "4") ?? 4
-let at = CGEvent(source: nil)?.location ?? .zero
+let args = CommandLine.arguments
+let hold = Double(args.count > 1 ? args[1] : "4") ?? 4
+let at: CGPoint = args.count > 3
+    ? CGPoint(x: Double(args[2]) ?? 0, y: Double(args[3]) ?? 0)
+    : CGEvent(source: nil)?.location ?? .zero
 
 func post(_ type: CGEventType) {
     guard let event = CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState),
