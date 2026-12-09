@@ -7,6 +7,15 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A100000C8 /* TrainingDataView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000C8 /* TrainingDataView.swift */; };
+		A100000C7 /* TranscriptionSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000C7 /* TranscriptionSettingsView.swift */; };
+		E0EA9DE32FF218C50041D808 /* LocalASR in Frameworks */ = {isa = PBXBuildFile; productRef = E0EA9DE22FF218C50041D808 /* LocalASR */; };
+		A100000C6 /* TrainingDataStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000C6 /* TrainingDataStore.swift */; };
+		A100000C5 /* TrainingDataRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000C5 /* TrainingDataRecorder.swift */; };
+		A100000C4 /* SpeechTranscriber.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000C4 /* SpeechTranscriber.swift */; };
+		A100000C3 /* SpeechModelManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000C3 /* SpeechModelManager.swift */; };
+		A100000C2 /* TrainingSample.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000C2 /* TrainingSample.swift */; };
+		A100000C1 /* TranscriptionProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000C1 /* TranscriptionProvider.swift */; };
 		A10000001 /* DictifyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000001 /* DictifyApp.swift */; };
 		A10000002 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000002 /* AppDelegate.swift */; };
 		A10000003 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000003 /* AppState.swift */; };
@@ -91,6 +100,14 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		B100000C8 /* TrainingDataView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrainingDataView.swift; sourceTree = "<group>"; };
+		B100000C7 /* TranscriptionSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptionSettingsView.swift; sourceTree = "<group>"; };
+		B100000C6 /* TrainingDataStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrainingDataStore.swift; sourceTree = "<group>"; };
+		B100000C5 /* TrainingDataRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrainingDataRecorder.swift; sourceTree = "<group>"; };
+		B100000C4 /* SpeechTranscriber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechTranscriber.swift; sourceTree = "<group>"; };
+		B100000C3 /* SpeechModelManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeechModelManager.swift; sourceTree = "<group>"; };
+		B100000C2 /* TrainingSample.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrainingSample.swift; sourceTree = "<group>"; };
+		B100000C1 /* TranscriptionProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptionProvider.swift; sourceTree = "<group>"; };
 		B10000000 /* Dictify.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; name = Dictify.app; path = "Dictify Debug.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		B10000001 /* DictifyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictifyApp.swift; sourceTree = "<group>"; };
 		B10000002 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
@@ -167,6 +184,7 @@
 			files = (
 				E0EA9DCA2FF218C50041D808 /* MediaRemoteAdapter in Frameworks */,
 				E0EA9DD12FF218C50041D808 /* Sparkle in Frameworks */,
+				E0EA9DE32FF218C50041D808 /* LocalASR in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -295,6 +313,8 @@
 		D10000010 /* Models */ = {
 			isa = PBXGroup;
 			children = (
+				B100000C2 /* TrainingSample.swift */,
+				B100000C1 /* TranscriptionProvider.swift */,
 				B10000015 /* DictionaryEntry.swift */,
 				B10000016 /* Snippet.swift */,
 				B10000017 /* TranscriptionRecord.swift */,
@@ -306,6 +326,8 @@
 		D10000011 /* Storage */ = {
 			isa = PBXGroup;
 			children = (
+				B100000C6 /* TrainingDataStore.swift */,
+				B100000C5 /* TrainingDataRecorder.swift */,
 				B10000019 /* DictionaryStore.swift */,
 				B10000020 /* SnippetStore.swift */,
 				B10000021 /* HistoryStore.swift */,
@@ -350,6 +372,8 @@
 		D10000015 /* Settings */ = {
 			isa = PBXGroup;
 			children = (
+				B100000C8 /* TrainingDataView.swift */,
+				B100000C7 /* TranscriptionSettingsView.swift */,
 				B10000028 /* SettingsView.swift */,
 				B10000029 /* GeneralSettingsView.swift */,
 				B10000030 /* DictionarySettingsView.swift */,
@@ -394,6 +418,8 @@
 		D10000020 /* Pipeline */ = {
 			isa = PBXGroup;
 			children = (
+				B100000C4 /* SpeechTranscriber.swift */,
+				B100000C3 /* SpeechModelManager.swift */,
 				B10000014 /* TranscriptionPipeline.swift */,
 			);
 			path = Pipeline;
@@ -520,6 +546,7 @@
 			packageReferences = (
 				E0EA9DC72FF218C50041D808 /* XCLocalSwiftPackageReference "Vendor/mediaremote-adapter" */,
 				E0EA9DCF2FF218C50041D808 /* XCRemoteSwiftPackageReference "Sparkle" */,
+				E0EA9DE12FF218C50041D808 /* XCLocalSwiftPackageReference "Packages/LocalASR" */,
 			);
 			productRefGroup = D10000099 /* Products */;
 			projectDirPath = "";
@@ -548,6 +575,14 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A100000C8 /* TrainingDataView.swift in Sources */,
+				A100000C7 /* TranscriptionSettingsView.swift in Sources */,
+				A100000C6 /* TrainingDataStore.swift in Sources */,
+				A100000C5 /* TrainingDataRecorder.swift in Sources */,
+				A100000C4 /* SpeechTranscriber.swift in Sources */,
+				A100000C3 /* SpeechModelManager.swift in Sources */,
+				A100000C2 /* TrainingSample.swift in Sources */,
+				A100000C1 /* TranscriptionProvider.swift in Sources */,
 				A10000001 /* DictifyApp.swift in Sources */,
 				A10000002 /* AppDelegate.swift in Sources */,
 				A10000003 /* AppState.swift in Sources */,
@@ -864,6 +899,10 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
+		E0EA9DE12FF218C50041D808 /* XCLocalSwiftPackageReference "Packages/LocalASR" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/LocalASR;
+		};
 		E0EA9DC72FF218C50041D808 /* XCLocalSwiftPackageReference "Vendor/mediaremote-adapter" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = "Vendor/mediaremote-adapter";
@@ -882,6 +921,11 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		E0EA9DE22FF218C50041D808 /* LocalASR */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = E0EA9DE12FF218C50041D808 /* XCLocalSwiftPackageReference "Packages/LocalASR" */;
+			productName = LocalASR;
+		};
 		E0EA9DC92FF218C50041D808 /* MediaRemoteAdapter */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = E0EA9DC72FF218C50041D808 /* XCLocalSwiftPackageReference "Vendor/mediaremote-adapter" */;

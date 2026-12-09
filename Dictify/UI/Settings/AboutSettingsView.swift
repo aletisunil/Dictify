@@ -28,7 +28,7 @@ struct AboutSettingsView: View {
 
                 // Credits + feedback card
                 VStack(spacing: DS.Space.md) {
-                    infoRow(label: "Powered by", value: "Groq — Whisper + GPT-OSS")
+                    infoRow(label: "Powered by", value: "Whisper and GPT-OSS on Groq, Parakeet on this Mac")
                     Divider().background(Color.appHairline)
                     HStack {
                         Text("Feedback & Support")
@@ -57,6 +57,7 @@ struct AboutSettingsView: View {
             .padding(DS.pageInset)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .scrollEdgeFade()
         .background(Color.appWindowBackground)
     }
 

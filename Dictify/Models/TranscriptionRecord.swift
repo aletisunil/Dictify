@@ -8,14 +8,23 @@ struct TranscriptionRecord: Codable, Identifiable {
     var durationSeconds: Double
     /// True once the user has corrected this transcription in the History view.
     var edited: Bool
+    /// The model that produced `rawText`. Nil for records made before
+    /// providers could be chosen, which were all Whisper.
+    var provider: String?
 
-    init(rawText: String, refinedText: String, durationSeconds: Double) {
-        self.id = UUID()
+    init(id: UUID = UUID(), rawText: String, refinedText: String, durationSeconds: Double,
+         provider: TranscriptionProvider? = nil) {
+        self.id = id
         self.rawText = rawText
         self.refinedText = refinedText
         self.date = Date()
         self.durationSeconds = durationSeconds
         self.edited = false
+        self.provider = provider?.rawValue
+    }
+
+    var providerValue: TranscriptionProvider? {
+        provider.flatMap(TranscriptionProvider.init(rawValue:))
     }
 
     // Resilient decoding so that history written by an older app version (which
@@ -29,5 +38,6 @@ struct TranscriptionRecord: Codable, Identifiable {
         date = try c.decodeIfPresent(Date.self, forKey: .date) ?? Date()
         durationSeconds = try c.decodeIfPresent(Double.self, forKey: .durationSeconds) ?? 0
         edited = try c.decodeIfPresent(Bool.self, forKey: .edited) ?? false
+        provider = try c.decodeIfPresent(String.self, forKey: .provider)
     }
 }

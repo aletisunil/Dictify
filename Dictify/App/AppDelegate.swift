@@ -74,6 +74,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appState.statsStore = statsStore
         appState.keychainManager = keychainManager
 
+        let speechModels = SpeechModelManager()
+        let trainingDataStore = TrainingDataStore()
+        appState.speechModels = speechModels
+        appState.trainingDataStore = trainingDataStore
+        trainingDataStore.loadAll()
+        let trainingRecorder = TrainingDataRecorder(root: trainingDataStore.root) { [weak trainingDataStore] id in
+            Task { @MainActor in trainingDataStore?.reload(id) }
+        }
+
         // Started here so the media helper is already reporting playback state
         // by the time the first hotkey lands, instead of the dictation paying
         // for a cold now-playing query.
@@ -88,7 +97,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             snippetStore: snippetStore,
             historyStore: historyStore,
             statsStore: statsStore,
-            mediaController: mediaController
+            mediaController: mediaController,
+            parakeetEngine: speechModels.engine,
+            trainingRecorder: trainingRecorder
         )
 
         menuBarManager = MenuBarManager(
@@ -560,5 +571,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { [weak self] in
             await self?.pipeline?.prewarm()
         }
+        // Same for a local speech model: load the ones in use now, not on
+        // the first dictation.
+        appState.speechModels?.prepareForCurrentSettings()
     }
 }

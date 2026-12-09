@@ -91,6 +91,12 @@ final class AppState: ObservableObject {
     }
     private var historyStoreCancellable: AnyCancellable?
 
+    /// Set once at launch. Not forwarded through `objectWillChange`: download
+    /// progress would re-render every view that observes AppState. The pages
+    /// that show them observe them directly.
+    var speechModels: SpeechModelManager?
+    var trainingDataStore: TrainingDataStore?
+
     var keychainManager: KeychainManager? {
         didSet {
             hasAPIKeyConfigured = keychainManager?.hasStoredAPIKeyHint == true

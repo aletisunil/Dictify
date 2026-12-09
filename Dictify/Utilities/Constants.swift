@@ -62,6 +62,10 @@ enum Constants {
         static var snippetsFileURL: URL { appSupportDirectory.appendingPathComponent("snippets.json") }
         static var historyFileURL: URL { appSupportDirectory.appendingPathComponent("history.json") }
         static var statsFileURL: URL { appSupportDirectory.appendingPathComponent("stats.json") }
+        /// Downloaded local speech models, one folder per model.
+        static var speechModelsDirectory: URL { appSupportDirectory.appendingPathComponent("SpeechModels", isDirectory: true) }
+        /// Training data: one folder per recording under `samples/`.
+        static var trainingDataDirectory: URL { appSupportDirectory.appendingPathComponent("TrainingData", isDirectory: true) }
     }
 
     enum Diagnostics {

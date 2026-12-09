@@ -10,11 +10,6 @@ struct GeneralSettingsView: View {
 
     @AppStorage("activationKey") private var activationKey: String = "fn"
     @AppStorage("middleMouseEnabled") private var middleMouseEnabled: Bool = false
-    @AppStorage("refinementEnabled") private var refinementEnabled: Bool = true
-    @AppStorage("refinementSpeedMode") private var refinementSpeedMode: String = "quality"
-    @AppStorage("appAwareToneEnabled") private var appAwareToneEnabled: Bool = true
-    @AppStorage("fieldContextEnabled") private var fieldContextEnabled: Bool = true
-    @AppStorage("learnFromCorrectionsEnabled") private var learnFromCorrectionsEnabled: Bool = true
     @AppStorage("launchAtLogin") private var launchAtLogin: Bool = false
     @AppStorage("soundEffectsEnabled") private var soundEffectsEnabled: Bool = true
     @AppStorage("pauseMediaDuringDictation") private var pauseMediaDuringDictation: Bool = true
@@ -132,50 +127,6 @@ struct GeneralSettingsView: View {
             }
             .creamFormRow()
 
-            Section("Transcription") {
-                Toggle("AI Text Refinement", isOn: $refinementEnabled)
-                Text("When enabled, transcriptions are cleaned up by AI to remove fillers, fix punctuation, and resolve backtracks.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                HStack {
-                    Text("Refinement Model")
-                    Spacer()
-                    Picker("", selection: $refinementSpeedMode) {
-                        Text("GPT-OSS 120B (Quality)").tag("quality")
-                        Text("GPT-OSS 20B (Fast)").tag("fast")
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .fixedSize()
-                }
-                .disabled(!refinementEnabled)
-
-                Text(refinementSpeedMode == "fast"
-                     ? "GPT-OSS 20B — quicker, lighter cleanup."
-                     : "GPT-OSS 120B — best cleanup, a bit slower.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Toggle("Match tone to the app", isOn: $appAwareToneEnabled)
-                    .disabled(!refinementEnabled)
-                Text("Adjusts formality to fit the app or website you're dictating into: laid out as an email in Mail or Gmail, casual in Slack, literal for code.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Toggle("Use text around the cursor", isOn: $fieldContextEnabled)
-                    .disabled(!refinementEnabled)
-                Text("Sends nearby text from the field you're dictating into, so cleanup can continue your sentence and match names. Never reads password fields or terminals.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Toggle("Learn from corrections", isOn: $learnFromCorrectionsEnabled)
-                Text("When you fix a misheard name or term right after dictating, Dictify adds it to your dictionary. The text you edit never leaves your Mac.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .creamFormRow()
-
             Section("Appearance") {
                 HStack {
                     Text("Appearance")
@@ -267,6 +218,7 @@ struct GeneralSettingsView: View {
         }
         .formStyle(.grouped)
         .creamFormBackground()
+        .scrollEdgeFade()
         .onAppear {
             migrateLegacyMiddleMouseSelection()
             permissionManager.checkAll()

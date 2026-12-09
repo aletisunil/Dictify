@@ -529,3 +529,90 @@ private struct AppKitSingleLineField: NSViewRepresentable {
         }
     }
 }
+
+// MARK: - Scroll edge fade
+
+extension View {
+    /// Softens the edges of a page's scroll view: once content is scrolled
+    /// under the top (where the sidebar button floats over the transparent
+    /// title bar) or still continues past the bottom, it fades into the
+    /// window colour there instead of being cut off. At rest, with nothing
+    /// under an edge, that edge shows no fade. Apply to the page's scroll
+    /// view or its Form; the window background must be `appWindowBackground`.
+    /// macOS 14 has no scroll geometry API, so pages there keep hard edges.
+    func scrollEdgeFade() -> some View {
+        modifier(ScrollEdgeFade())
+    }
+}
+
+private struct ScrollEdgeFade: ViewModifier {
+    private struct Edges: Equatable {
+        var top = false
+        var bottom = false
+    }
+
+    /// How far the fade reaches into the content.
+    private static let depth: CGFloat = 24
+    @State private var edges = Edges()
+
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content
+                .onScrollGeometryChange(for: Edges.self) { geometry in
+                    // Measured on macOS 27: under the transparent title bar the
+                    // offset rests at -inset.top, and containerSize leaves the
+                    // insets out, so the viewport is container plus insets.
+                    let offset = geometry.contentOffset.y
+                    let insets = geometry.contentInsets
+                    let viewport = geometry.containerSize.height + insets.top + insets.bottom
+                    let maxOffset = geometry.contentSize.height + insets.bottom - viewport
+                    return Edges(
+                        top: offset > -geometry.contentInsets.top + 1,
+                        bottom: offset < maxOffset - 1
+                    )
+                } action: { _, new in
+                    withMotionAnimation(.easeOut(duration: 0.18)) { edges = new }
+                }
+                .overlay { fades }
+        } else {
+            content
+        }
+    }
+
+    private var fades: some View {
+        // The reader respects the safe area so it can measure the title
+        // bar; the gradients inside then extend into it.
+        GeometryReader { proxy in
+            let top = proxy.safeAreaInsets.top
+            let bottom = proxy.safeAreaInsets.bottom
+            VStack(spacing: 0) {
+                // Solid behind most of the title bar, then fading out just
+                // below it, so text never sits sharp against the edge.
+                LinearGradient(
+                    stops: [
+                        .init(color: .appWindowBackground, location: 0),
+                        .init(color: .appWindowBackground, location: top * 0.6 / (top + Self.depth)),
+                        .init(color: .appWindowBackground.opacity(0), location: 1),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: top + Self.depth)
+                .opacity(edges.top ? 1 : 0)
+
+                Spacer(minLength: 0)
+
+                LinearGradient(
+                    colors: [.appWindowBackground.opacity(0), .appWindowBackground],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: Self.depth + bottom)
+                .opacity(edges.bottom ? 1 : 0)
+            }
+            .ignoresSafeArea()
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}

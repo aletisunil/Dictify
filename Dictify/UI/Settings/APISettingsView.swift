@@ -4,11 +4,16 @@ struct APISettingsView: View {
     @EnvironmentObject var appState: AppState
     let showMissingGroqAPIKeyWarning: Bool
     @AppStorage("refinementSpeedMode") private var refinementSpeedMode: String = "quality"
+    @AppStorage(DictifySettings.Keys.transcriptionProvider) private var providerRaw = TranscriptionProvider.default.rawValue
     @State private var apiKey = ""
     @State private var testResult: TestResult?
     @State private var isTesting = false
     @State private var didSaveAPIKey = false
     @State private var saveError: String?
+
+    private var transcriptionProvider: TranscriptionProvider {
+        TranscriptionProvider(rawValue: providerRaw) ?? .default
+    }
 
     private var currentGPTOssModel: String {
         refinementSpeedMode == "fast" ? Constants.API.gptOssModelFast : Constants.API.gptOssModelQuality
@@ -98,8 +103,13 @@ struct APISettingsView: View {
 
             Section("Models") {
                 LabeledContent("Transcription") {
-                    Text(Constants.API.whisperModel)
+                    Text(transcriptionProvider.rawValue)
                         .font(.system(.body, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+                if transcriptionProvider.isLocal {
+                    Text("Runs on this Mac, so transcription does not use this key. Change the model on the Transcription page.")
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                 }
 
@@ -122,6 +132,7 @@ struct APISettingsView: View {
         }
         .formStyle(.grouped)
         .creamFormBackground()
+        .scrollEdgeFade()
         .onAppear {
             appState.refreshAPIKeyStatus()
             if let key = appState.keychainManager?.getAPIKey() {

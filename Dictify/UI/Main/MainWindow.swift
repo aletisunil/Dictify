@@ -9,8 +9,10 @@ enum MainTab: Hashable, Identifiable {
     case snippets
     case dictionary
     case general
+    case transcription
     case api
     case experimental
+    case trainingData
     case about
 
     var id: Self { self }
@@ -21,7 +23,9 @@ enum MainTab: Hashable, Identifiable {
         case .history: return "History"
         case .snippets: return "Snippets"
         case .dictionary: return "Dictionary"
+        case .trainingData: return "Training Data"
         case .general: return "General"
+        case .transcription: return "Transcription"
         case .api: return "API"
         case .experimental: return "Experimental"
         case .about: return "About"
@@ -34,7 +38,9 @@ enum MainTab: Hashable, Identifiable {
         case .history: return "clock"
         case .snippets: return "text.badge.plus"
         case .dictionary: return "character.book.closed"
+        case .trainingData: return "waveform.badge.mic"
         case .general: return "gearshape"
+        case .transcription: return "waveform"
         case .api: return "key"
         case .experimental: return "testtube.2"
         case .about: return "info.circle"
@@ -84,6 +90,7 @@ struct MainWindowView: View {
 
             Section {
                 sidebarRow(.general)
+                sidebarRow(.transcription)
                 sidebarRow(.api)
                 sidebarRow(.about)
             } header: {
@@ -92,6 +99,7 @@ struct MainWindowView: View {
 
             Section {
                 sidebarRow(.experimental)
+                sidebarRow(.trainingData)
             } header: {
                 sectionHeader("Experimental")
             }
@@ -202,10 +210,20 @@ struct MainWindowView: View {
             DictionarySettingsView()
                 .environmentObject(appState)
                 .navigationTitle("Dictionary")
+        case .trainingData:
+            if let store = appState.trainingDataStore {
+                TrainingDataView(store: store)
+                    .navigationTitle("Training Data")
+            }
         case .general:
             GeneralSettingsView()
                 .environmentObject(appState)
                 .navigationTitle("General")
+        case .transcription:
+            if let models = appState.speechModels {
+                TranscriptionSettingsView(models: models, settings: appState.settings)
+                    .navigationTitle("Transcription")
+            }
         case .api:
             APISettingsView(showMissingGroqAPIKeyWarning: showMissingGroqAPIKeyWarning)
                 .environmentObject(appState)
@@ -257,6 +275,7 @@ struct HomeView: View {
             .padding(28)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .scrollEdgeFade()
         .background(Color.appWindowBackground)
         .onAppear { permissionManager.refreshAll() }
     }
@@ -334,7 +353,7 @@ struct HomeView: View {
         }
         switch appState.pipelineState {
         case .recording: return "Release to transcribe. Tap the key briefly to cancel."
-        case .transcribing: return "Sending audio to Whisper."
+        case .transcribing: return "Turning your speech into text."
         case .refining: return "Polishing text with GPT-OSS."
         case .inserting: return "Pasting into the active app."
         case .error: return "Check the status and try again."
@@ -690,6 +709,7 @@ struct HistoryView: View {
                     .padding(.horizontal, 24)
                     .padding(.vertical, 16)
                 }
+                .scrollEdgeFade()
             }
         }
         .navigationTitle("History")

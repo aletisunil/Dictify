@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import LocalASR
 import os
 
 /// Main-actor-isolated Timer wrapper. Owning the `Timer` here (rather than on
@@ -41,8 +42,10 @@ actor TranscriptionPipeline {
     /// collected from the same place it was opened.
     private var activeSource: AudioCaptureSource
     private let groqClient: GroqClient
-    private let whisperService: WhisperService
+    private let transcriber: SpeechTranscriber
     private let gptOssService: GPTOssService
+    /// Writes training data when the user has turned collection on.
+    private let trainingRecorder: TrainingDataRecorder
     private let accessibilityInserter: AccessibilityInserter
     private let clipboardPaster: ClipboardPaster
     private let dictionaryStore: DictionaryStore
@@ -86,6 +89,8 @@ actor TranscriptionPipeline {
     /// newer one already ended the previous watch and may insert into the
     /// same field.
     private var dictationCount = 0
+    /// When the running capture started; the training data timestamp.
+    private var recordingStartedAt: Date?
 
     init(appState: AppState,
          keychainManager: KeychainManager,
@@ -93,13 +98,16 @@ actor TranscriptionPipeline {
          snippetStore: SnippetStore,
          historyStore: HistoryStore,
          statsStore: StatsStore,
-         mediaController: MediaPlaybackController) {
+         mediaController: MediaPlaybackController,
+         parakeetEngine: ParakeetEngine,
+         trainingRecorder: TrainingDataRecorder) {
         self.appState = appState
         let audioEngine = AudioEngine()
         self.audioEngine = audioEngine
         self.activeSource = audioEngine
         self.groqClient = GroqClient(keychainManager: keychainManager)
-        self.whisperService = WhisperService(client: groqClient)
+        self.transcriber = SpeechTranscriber(whisper: WhisperService(client: groqClient), engine: parakeetEngine)
+        self.trainingRecorder = trainingRecorder
         self.gptOssService = GPTOssService(client: groqClient)
         self.accessibilityInserter = AccessibilityInserter()
         self.clipboardPaster = ClipboardPaster()
@@ -240,6 +248,7 @@ actor TranscriptionPipeline {
                 await resumeMediaIfNeeded()
                 return
             }
+            recordingStartedAt = Date()
             scheduleMaxDurationStop()
 
             // UI is already showing; the Tink stays truthful — it means "mic
@@ -288,6 +297,9 @@ actor TranscriptionPipeline {
 
         let duration = activeSource.recordingDuration
         let pcmData = activeSource.stopCapture()
+        let inputSource = activeSource === audioEngine ? "microphone" : "voicestick"
+        let recordedAt = recordingStartedAt ?? Date().addingTimeInterval(-duration)
+        recordingStartedAt = nil
 
         // Resume media as soon as capture ends — don't wait on transcription.
         await resumeMediaIfNeeded()
@@ -318,6 +330,8 @@ actor TranscriptionPipeline {
             await self?.processCapturedAudio(
                 pcmData: pcmData,
                 duration: duration,
+                recordedAt: recordedAt,
+                inputSource: inputSource,
                 targetContext: targetContext,
                 correctionTarget: correctionTarget,
                 dictation: dictation
@@ -359,6 +373,8 @@ actor TranscriptionPipeline {
     private func processCapturedAudio(
         pcmData: Data,
         duration: TimeInterval,
+        recordedAt: Date,
+        inputSource: String,
         targetContext: Task<TargetContext, Never>?,
         correctionTarget: CorrectionWatcher.Target?,
         dictation: Int
@@ -372,7 +388,33 @@ actor TranscriptionPipeline {
             Log.audio.error("Capture is silent - the source produced no signal")
         }
 
-        let wavData = WAVEncoder.encode(pcmData: pcmData)
+        let processingStart = ContinuousClock.now
+        let audio = CapturedAudio(pcmData: pcmData)
+        let dictationID = UUID()
+        let (primaryProvider, collectTrainingData) = await MainActor.run {
+            (settings.transcriptionProvider, settings.trainingDataCollectionEnabled)
+        }
+        // Training mode transcribes the audio with every other model too, so
+        // each sample holds what all of them heard.
+        let transcriber = transcriber
+        let otherProviders = collectTrainingData
+            ? TranscriptionProvider.allCases.filter { $0 != primaryProvider && transcriber.isAvailable($0) }
+            : []
+        // Nil unless the user turned training data collection on.
+        let recorder = collectTrainingData ? trainingRecorder : nil
+        if let recorder {
+            Task.detached(priority: .utility) {
+                await recorder.saveRecording(
+                    id: dictationID,
+                    audio: audio,
+                    recordedAt: recordedAt,
+                    peak: peak,
+                    rms: rms,
+                    inputSource: inputSource,
+                    primaryProvider: primaryProvider
+                )
+            }
+        }
 
         // Start the 100ms focus-handoff wait NOW, concurrent with upload +
         // refine. By the time we're ready to insert, it's already elapsed.
@@ -387,56 +429,52 @@ actor TranscriptionPipeline {
         let signpostID = Log.pipelineSignpost.makeSignpostID()
         let state = Log.pipelineSignpost.beginInterval("upload", id: signpostID)
 
-        let whisperText: String
+        // Snippet cues ride along with the dictionary terms so Whisper
+        // transcribes them as written — an invented cue like "pasteclip"
+        // otherwise splits into "paste clip" and is harder to match. Local
+        // models take no prompt; the dictionary still reaches refinement.
+        let dictPrompt = await MainActor.run {
+            let parts = [dictionaryStore.promptString] + snippetStore.cueTerms
+            return parts.filter { !$0.isEmpty }.joined(separator: ", ")
+        }
+
+        let transcriptText: String
+        let primaryStart = ContinuousClock.now
         do {
             try Task.checkCancellation()
-            // Snippet cues ride along with the dictionary terms so Whisper
-            // transcribes them as written — an invented cue like "pasteclip"
-            // otherwise splits into "paste clip" and is harder to match.
-            let dictPrompt = await MainActor.run {
-                let parts = [dictionaryStore.promptString] + snippetStore.cueTerms
-                return parts.filter { !$0.isEmpty }.joined(separator: ", ")
-            }
-            whisperText = try await whisperService.transcribe(
-                wavData: wavData,
-                dictionaryPrompt: dictPrompt
-            )
+            let primary = try await transcriber.transcribe(audio, with: primaryProvider, dictionaryPrompt: dictPrompt)
+            transcriptText = primary.text
             Log.pipelineSignpost.endInterval("upload", state)
-        } catch APIError.emptyTranscription {
-            Log.pipelineSignpost.endInterval("upload", state)
-            await MainActor.run {
-                appState.pipelineState = .idle
-                appState.audioLevels = Array(repeating: 0, count: 15)
-                appState.recordingElapsed = 0
+            Log.pipeline.notice("Transcribed with \(primaryProvider.rawValue, privacy: .public) in \(Int(primary.latency * 1000), privacy: .public)ms (model load \(Int(primary.modelLoadTime * 1000), privacy: .public)ms)")
+            if let recorder {
+                let record = Self.transcriptRecord(primary, role: .primary, prompt: dictPrompt)
+                Task.detached(priority: .utility) { await recorder.saveTranscript(id: dictationID, record) }
             }
-            return
-        } catch APIError.cancelled {
-            Log.pipelineSignpost.endInterval("upload", state)
-            Log.pipeline.notice("Transcription cancelled by user")
-            await MainActor.run {
-                appState.pipelineState = .idle
-                appState.audioLevels = Array(repeating: 0, count: 15)
-                appState.recordingElapsed = 0
-            }
-            return
-        } catch is CancellationError {
-            Log.pipelineSignpost.endInterval("upload", state)
-            Log.pipeline.notice("Transcription cancelled by user")
-            await MainActor.run {
-                appState.pipelineState = .idle
-                appState.audioLevels = Array(repeating: 0, count: 15)
-                appState.recordingElapsed = 0
-            }
-            return
+            startOtherTranscriptions(otherProviders, audio: audio, prompt: dictPrompt, dictationID: dictationID, recorder: recorder)
         } catch {
             Log.pipelineSignpost.endInterval("upload", state)
-            await handleError(error)
+            if !Self.isCancellation(error) {
+                // A failed or silent main transcription is still worth
+                // keeping: the audio and the other models' output remain.
+                if let recorder {
+                    let record = Self.failedTranscriptRecord(
+                        primaryProvider, role: .primary, error: error,
+                        latency: SpeechTranscriber.seconds(since: primaryStart), prompt: dictPrompt
+                    )
+                    Task.detached(priority: .utility) {
+                        await recorder.saveTranscript(id: dictationID, record)
+                        await recorder.saveRefinement(id: dictationID, Self.unrefinedRecord(.notReached, input: nil, finalText: nil))
+                    }
+                }
+                startOtherTranscriptions(otherProviders, audio: audio, prompt: dictPrompt, dictationID: dictationID, recorder: recorder)
+            }
+            await handleTranscriptionFailure(error)
             return
         }
 
         // Misheard forms the user corrected before, and that are not real
         // words, are fixed before anything else sees the transcript.
-        let rawTranscript = await MainActor.run { dictionaryStore.applyLearnedReplacements(to: whisperText) }
+        let rawTranscript = await MainActor.run { dictionaryStore.applyLearnedReplacements(to: transcriptText) }
 
         // Read in the background since recording started. Normally done by
         // now; if a cold browser is still building its page tree, cancelling
@@ -447,6 +485,8 @@ actor TranscriptionPipeline {
 
         var finalText = rawTranscript
         var refinementSucceeded = false
+        // What refinement got and returned, kept only for training data.
+        var refinementRecord: RefinementRecord?
 
         let refinementEnabled = await MainActor.run { settings.refinementEnabled }
         let hasSnippets = await MainActor.run { !snippetStore.snippets.isEmpty }
@@ -464,21 +504,46 @@ actor TranscriptionPipeline {
             let cuePresent = await MainActor.run { snippetStore.containsCue(in: rawTranscript) }
             skipRefinement = !cuePresent
         }
+        if recorder != nil && !(refinementEnabled && !skipRefinement) {
+            refinementRecord = Self.unrefinedRecord(refinementEnabled ? .skippedShortUtterance : .disabled, input: rawTranscript, finalText: nil)
+        }
         if refinementEnabled && !skipRefinement {
             await MainActor.run {
                 appState.pipelineState = .refining
             }
 
             let refineState = Log.pipelineSignpost.beginInterval("refine", id: signpostID)
+            let dictContext = await MainActor.run { dictionaryStore.refinementContext }
+            // Built on the main actor: resolves {{date}}/{{time}}/{{clipboard}}
+            // before the prompt is sent. Empty string when no snippets exist.
+            let snippetCtx = await MainActor.run { snippetStore.snippetContext() }
+            let speedMode = await MainActor.run { settings.refinementSpeedMode }
+            let model = Self.resolveGPTOssModel(from: speedMode)
+            let effort = Self.resolveReasoningEffort(from: speedMode)
+            let refineStart = ContinuousClock.now
+            if recorder != nil {
+                refinementRecord = await MainActor.run {
+                    RefinementRecord(
+                        schemaVersion: TrainingDataFormat.schemaVersion,
+                        status: .failed,
+                        modelName: model,
+                        modelVersion: nil,
+                        reasoningEffort: effort,
+                        instructions: [],
+                        dictionary: dictionaryStore.entries.map {
+                            RefinementRecord.DictionaryTerm(term: $0.term, heardAs: $0.heardAs.map(\.text))
+                        },
+                        snippets: snippetStore.snippets.map { RefinementRecord.SnippetUsed(cue: $0.cue, body: $0.body) },
+                        input: rawTranscript,
+                        output: nil,
+                        finalText: nil,
+                        latencyMs: nil,
+                        error: nil
+                    )
+                }
+            }
             do {
                 try Task.checkCancellation()
-                let dictContext = await MainActor.run { dictionaryStore.refinementContext }
-                // Built on the main actor: resolves {{date}}/{{time}}/{{clipboard}}
-                // before the prompt is sent. Empty string when no snippets exist.
-                let snippetCtx = await MainActor.run { snippetStore.snippetContext() }
-                let speedMode = await MainActor.run { settings.refinementSpeedMode }
-                let model = Self.resolveGPTOssModel(from: speedMode)
-                let effort = Self.resolveReasoningEffort(from: speedMode)
                 // The output guard compares against the transcript both as
                 // spoken and with matched cues expanded, since the model may or
                 // may not expand a cue. Clipboard stays a literal placeholder,
@@ -487,7 +552,7 @@ actor TranscriptionPipeline {
                     ? await MainActor.run { snippetStore.expandCues(in: rawTranscript, resolvingClipboard: false) }
                     : nil
                 let dictionaryTerms = await MainActor.run { dictionaryStore.entries.map(\.term) }
-                finalText = try await gptOssService.refine(
+                let output = try await gptOssService.refine(
                     rawTranscript: rawTranscript,
                     dictionaryContext: dictContext,
                     snippetContext: snippetCtx,
@@ -497,7 +562,15 @@ actor TranscriptionPipeline {
                     snippetExpandedTranscript: snippetExpanded,
                     dictionaryTerms: dictionaryTerms
                 )
+                finalText = output.text
                 refinementSucceeded = true
+                refinementRecord?.status = output.guardRejection == nil ? .refined : .guardRejected
+                refinementRecord?.modelName = output.model
+                refinementRecord?.modelVersion = output.systemFingerprint
+                refinementRecord?.instructions = output.messages
+                refinementRecord?.output = output.modelOutput
+                refinementRecord?.error = output.guardRejection.map { "Output guard: \($0)" }
+                refinementRecord?.latencyMs = Self.milliseconds(since: refineStart)
             } catch APIError.cancelled, is CancellationError {
                 Log.pipelineSignpost.endInterval("refine", refineState)
                 Log.pipeline.notice("Refinement cancelled by user")
@@ -510,6 +583,17 @@ actor TranscriptionPipeline {
             } catch {
                 Log.pipeline.notice("Refinement failed, using raw transcript: \(error.localizedDescription, privacy: .public)")
                 finalText = rawTranscript
+                if refinementRecord != nil {
+                    refinementRecord?.status = .failed
+                    refinementRecord?.error = error.localizedDescription
+                    refinementRecord?.latencyMs = Self.milliseconds(since: refineStart)
+                    refinementRecord?.instructions = GPTOssService.instructions(
+                        rawTranscript: rawTranscript,
+                        dictionaryContext: dictContext,
+                        snippetContext: snippetCtx,
+                        target: target
+                    )
+                }
             }
             Log.pipelineSignpost.endInterval("refine", refineState)
         }
@@ -586,8 +670,19 @@ actor TranscriptionPipeline {
             startCorrectionWatch(correctionTarget, inserted: insertion, dictation: dictation)
         }
 
-        let record = TranscriptionRecord(rawText: whisperText, refinedText: finalText, durationSeconds: duration)
+        let record = TranscriptionRecord(
+            id: dictationID,
+            rawText: transcriptText,
+            refinedText: finalText,
+            durationSeconds: duration,
+            provider: primaryProvider
+        )
         let transcribedText = finalText
+        if let recorder, var refinementRecord {
+            refinementRecord.finalText = transcribedText
+            refinementRecord.totalLatencyMs = Self.milliseconds(since: processingStart)
+            Task.detached(priority: .utility) { await recorder.saveRefinement(id: dictationID, refinementRecord) }
+        }
         await MainActor.run {
             historyStore.add(record)
             statsStore.record(text: transcribedText, durationSeconds: duration)
@@ -841,6 +936,147 @@ actor TranscriptionPipeline {
             return false
         }
         return true
+    }
+
+    // MARK: - Providers and training data
+
+    /// Training mode: transcribes the same audio with each other model, one
+    /// after the other, at background priority. Starts only once the main
+    /// transcription is done, so the main model never shares the Neural
+    /// Engine or the network with them. Results go to the training data
+    /// only. Never changes what is inserted.
+    private func startOtherTranscriptions(
+        _ providers: [TranscriptionProvider],
+        audio: CapturedAudio,
+        prompt: String,
+        dictationID: UUID,
+        recorder: TrainingDataRecorder?
+    ) {
+        guard !providers.isEmpty, let recorder else { return }
+        let transcriber = transcriber
+        Task.detached(priority: .utility) {
+            for provider in providers {
+                let start = ContinuousClock.now
+                let record: ProviderTranscriptRecord
+                do {
+                    let result = try await transcriber.transcribe(audio, with: provider, dictionaryPrompt: prompt)
+                    record = Self.transcriptRecord(result, role: .background, prompt: prompt)
+                } catch {
+                    record = Self.failedTranscriptRecord(
+                        provider, role: .background, error: error,
+                        latency: SpeechTranscriber.seconds(since: start), prompt: prompt
+                    )
+                }
+                Log.pipeline.notice("Training transcription \(provider.rawValue, privacy: .public): \(record.text == nil ? "failed" : "done", privacy: .public) in \(record.latencyMs, privacy: .public)ms")
+                await recorder.saveTranscript(id: dictationID, record)
+            }
+        }
+    }
+
+    private static func transcriptRecord(
+        _ result: ProviderTranscript,
+        role: ProviderTranscriptRecord.Role,
+        prompt: String
+    ) -> ProviderTranscriptRecord {
+        ProviderTranscriptRecord(
+            schemaVersion: TrainingDataFormat.schemaVersion,
+            provider: result.provider.rawValue,
+            role: role,
+            modelName: result.provider.modelName,
+            modelVersion: result.provider.modelVersion,
+            text: result.text,
+            error: nil,
+            latencyMs: Int((result.latency * 1000).rounded()),
+            modelLoadMs: Int((result.modelLoadTime * 1000).rounded()),
+            confidence: result.confidence,
+            prompt: result.provider.isLocal || prompt.isEmpty ? nil : prompt,
+            completedAt: Date()
+        )
+    }
+
+    private static func failedTranscriptRecord(
+        _ provider: TranscriptionProvider,
+        role: ProviderTranscriptRecord.Role,
+        error: Error,
+        latency: TimeInterval,
+        prompt: String
+    ) -> ProviderTranscriptRecord {
+        let message: String
+        if case APIError.emptyTranscription = error {
+            message = "No speech detected"
+        } else {
+            message = error.localizedDescription
+        }
+        return ProviderTranscriptRecord(
+            schemaVersion: TrainingDataFormat.schemaVersion,
+            provider: provider.rawValue,
+            role: role,
+            modelName: provider.modelName,
+            modelVersion: provider.modelVersion,
+            text: nil,
+            error: message,
+            latencyMs: Int((latency * 1000).rounded()),
+            modelLoadMs: 0,
+            confidence: nil,
+            prompt: provider.isLocal || prompt.isEmpty ? nil : prompt,
+            completedAt: Date()
+        )
+    }
+
+    /// A refinement record for a dictation that made no refinement request.
+    private static func unrefinedRecord(
+        _ status: RefinementRecord.Status,
+        input: String?,
+        finalText: String?
+    ) -> RefinementRecord {
+        RefinementRecord(
+            schemaVersion: TrainingDataFormat.schemaVersion,
+            status: status,
+            modelName: nil,
+            modelVersion: nil,
+            reasoningEffort: nil,
+            instructions: [],
+            dictionary: [],
+            snippets: [],
+            input: input,
+            output: nil,
+            finalText: finalText,
+            latencyMs: nil,
+            error: nil
+        )
+    }
+
+    private static func milliseconds(since start: ContinuousClock.Instant) -> Int {
+        Int((SpeechTranscriber.seconds(since: start) * 1000).rounded())
+    }
+
+    private static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if case APIError.cancelled = error { return true }
+        return false
+    }
+
+    /// The main transcription produced no text. Silence and cancellation go
+    /// quietly back to idle; anything else is shown as an error.
+    private func handleTranscriptionFailure(_ error: Error) async {
+        if case APIError.emptyTranscription = error {
+            await returnToIdle()
+            return
+        }
+        if Self.isCancellation(error) {
+            Log.pipeline.notice("Transcription cancelled by user")
+            await returnToIdle()
+            return
+        }
+        await handleError(error)
+    }
+
+    private func returnToIdle() async {
+        await MainActor.run {
+            appState.pipelineState = .idle
+            appState.audioLevels = Array(repeating: 0, count: 15)
+            appState.recordingElapsed = 0
+        }
     }
 
     private func handleError(_ error: Error) async {

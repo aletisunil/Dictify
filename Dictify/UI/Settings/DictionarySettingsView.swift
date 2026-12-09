@@ -77,6 +77,7 @@ struct DictionarySettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .scrollEdgeFade()
         .background(Color.appWindowBackground)
         .sheet(isPresented: $showingAddSheet) {
             DictionaryEntryEditor(

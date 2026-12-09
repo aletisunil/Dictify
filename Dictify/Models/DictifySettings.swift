@@ -93,6 +93,30 @@ final class DictifySettings {
         set { defaults.set(newValue, forKey: "learnFromCorrectionsEnabled") }
     }
 
+    /// The model that transcribes every dictation. A local model counts only
+    /// once it is downloaded; until then the pipeline reports it missing
+    /// rather than sending the audio to the cloud.
+    var transcriptionProvider: TranscriptionProvider {
+        get { defaults.string(forKey: Keys.transcriptionProvider).flatMap(TranscriptionProvider.init(rawValue:)) ?? .default }
+        set { defaults.set(newValue.rawValue, forKey: Keys.transcriptionProvider) }
+    }
+
+    /// Training mode, an experimental setting. When on, every dictation is
+    /// also transcribed by each other available model, and the audio, what
+    /// each model heard, the refinement and the timings are kept on this
+    /// Mac. Off by default: it stores your voice, so turning it on is a
+    /// deliberate act.
+    var trainingDataCollectionEnabled: Bool {
+        get { defaults.object(forKey: Keys.trainingDataCollectionEnabled) as? Bool ?? false }
+        set { defaults.set(newValue, forKey: Keys.trainingDataCollectionEnabled) }
+    }
+
+    /// UserDefaults keys shared with the views' `@AppStorage` bindings.
+    enum Keys {
+        static let transcriptionProvider = "transcriptionProvider"
+        static let trainingDataCollectionEnabled = "trainingDataCollectionEnabled"
+    }
+
     /// Core Audio UID of the preferred microphone. Empty string means "follow
     /// the macOS system default input device".
     var selectedInputDeviceUID: String {

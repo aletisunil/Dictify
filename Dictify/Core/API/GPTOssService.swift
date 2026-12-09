@@ -21,7 +21,7 @@ final class GPTOssService: @unchecked Sendable {
         reasoningEffort: String = "medium",
         snippetExpandedTranscript: String? = nil,
         dictionaryTerms: [String] = []
-    ) async throws -> String {
+    ) async throws -> RefinementOutput {
         let messages: [[String: Any]] = Self.buildMessages(
             systemPrompt: Self.systemPrompt,
             dictionaryContext: dictionaryContext,
@@ -79,17 +79,47 @@ final class GPTOssService: @unchecked Sendable {
         // Output-sanity guard: if the model answered, summarized, or otherwise
         // replaced the transcript, fall back to the raw text rather than insert
         // generated content the speaker never said.
-        if let rejection = Self.modelAnswerRejection(
+        let rejection = Self.modelAnswerRejection(
             refined: refined,
             raw: rawTranscript,
             snippetExpandedRaw: snippetExpandedTranscript,
             dictionaryTerms: dictionaryTerms
-        ) {
+        )
+        if let rejection {
             Log.pipeline.notice("GPT-OSS output rejected (\(rejection, privacy: .public)); falling back to raw transcript")
-            return rawTranscript
         }
 
-        return refined
+        return RefinementOutput(
+            text: rejection == nil ? refined : rawTranscript,
+            modelOutput: refined,
+            guardRejection: rejection,
+            model: response.model ?? model,
+            systemFingerprint: response.systemFingerprint,
+            messages: Self.plainMessages(messages)
+        )
+    }
+
+    /// The exact messages `refine` sends for these inputs, for training data.
+    /// Pure: the same inputs always give the same messages.
+    static func instructions(
+        rawTranscript: String,
+        dictionaryContext: String,
+        snippetContext: String,
+        target: TargetContext?
+    ) -> [RefinementRecord.Message] {
+        plainMessages(buildMessages(
+            systemPrompt: systemPrompt,
+            dictionaryContext: dictionaryContext,
+            snippetContext: snippetContext,
+            target: target,
+            rawTranscript: rawTranscript
+        ))
+    }
+
+    private static func plainMessages(_ messages: [[String: Any]]) -> [RefinementRecord.Message] {
+        messages.map {
+            RefinementRecord.Message(role: $0["role"] as? String ?? "", content: $0["content"] as? String ?? "")
+        }
     }
 
     // MARK: - Prompt construction
@@ -369,8 +399,30 @@ final class GPTOssService: @unchecked Sendable {
     }
 }
 
+/// One refinement: the text to use, and what produced it.
+struct RefinementOutput: Sendable {
+    /// What to insert: the model's output, or the transcript when the output
+    /// guard rejected it.
+    let text: String
+    /// What the model returned, used or not.
+    let modelOutput: String
+    /// Why the output guard rejected the model's output. Nil when used.
+    let guardRejection: String?
+    let model: String
+    let systemFingerprint: String?
+    let messages: [RefinementRecord.Message]
+}
+
 private struct ChatCompletionResponse: Decodable {
     let choices: [Choice]
+    let model: String?
+    let systemFingerprint: String?
+
+    enum CodingKeys: String, CodingKey {
+        case choices
+        case model
+        case systemFingerprint = "system_fingerprint"
+    }
 
     struct Choice: Decodable {
         let message: Message
