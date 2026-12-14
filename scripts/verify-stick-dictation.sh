@@ -40,6 +40,9 @@ check  "the press started a recording"            'hotkey\] Trigger pressed'
 check  "the button came back up"                  'stick\] button primary up'
 check  "audio reached transcription"              'audio/transcriptions.*200'
 check  "text was inserted"                        'watching [0-9]+ inserted word'
+# The indicator's timer and the cap countdown follow the stick, not the
+# Mac's idle microphone, which would hold them at 0.0s.
+check  "the indicator timer followed the stick"   'from voicestick; the indicator showed [1-9][0-9]*\.[0-9]s'
 refute "this Mac's microphone stayed shut"        'audio\] Engine started'
 refute "no Opus decode errors"                    'stick\] opus decode failed'
 refute "no dropped audio stream"                  'stick\] stream closed'

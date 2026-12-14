@@ -304,9 +304,13 @@ actor TranscriptionPipeline {
         // Resume media as soon as capture ends — don't wait on transcription.
         await resumeMediaIfNeeded()
 
-        await MainActor.run {
+        let shownElapsed = await MainActor.run {
             appState.playSound("Pop")
+            return appState.recordingElapsed
         }
+        // What the indicator's timer showed at the end, next to the real
+        // length: a timer that does not follow the source shows 0 here.
+        Log.pipeline.notice("Recorded \(duration, format: .fixed(precision: 1), privacy: .public)s from \(inputSource, privacy: .public); the indicator showed \(shownElapsed, format: .fixed(precision: 1), privacy: .public)s")
 
         guard duration >= Constants.Audio.minRecordingDuration else {
             dropTargetContext()
@@ -757,12 +761,14 @@ actor TranscriptionPipeline {
         maxRecordingTask = nil
     }
 
+    /// Shows the running time of the source this dictation records from. The
+    /// cap countdown is read from the same value.
     private func startElapsedTimer() async {
-        let engine = audioEngine
+        let source = activeSource
         let state = appState
         await MainActor.run {
             elapsedTimer.start {
-                state.recordingElapsed = engine.recordingDuration
+                state.recordingElapsed = source.recordingDuration
             }
         }
     }
