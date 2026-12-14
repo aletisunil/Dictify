@@ -888,8 +888,33 @@ actor TranscriptionPipeline {
         )
     }
 
+    /// The insertion failure alert on screen, if any. One is enough: a second
+    /// failure behind it says the same thing, and the newer dictation is the
+    /// one on the clipboard.
+    @MainActor private static var insertionFailureAlert: NSAlert?
+
+    /// Closes the alert when its button is clicked. Buttons hold their target
+    /// weakly, so this one lives for the life of the app.
+    @MainActor private final class InsertionAlertCloser: NSObject {
+        static let shared = InsertionAlertCloser()
+
+        @objc func close(_ sender: NSButton) {
+            sender.window?.orderOut(nil)
+            TranscriptionPipeline.insertionFailureAlert = nil
+        }
+    }
+
+    /// Shows the alert without a modal session. `runModal()` held the main
+    /// thread until the alert was closed: no hotkey event was delivered, the
+    /// dictation was not saved to history and the pipeline stayed in
+    /// `.inserting`, so every new dictation was ignored. The window floats
+    /// above other apps without taking the focus from the one in front.
     @MainActor
     private static func presentInsertionFailureAlert(outcome: ClipboardPasteOutcome, parked: Bool) {
+        guard insertionFailureAlert == nil else {
+            Log.ui.notice("Insertion failure alert already on screen - not shown again")
+            return
+        }
         let minutes = Int(Constants.Clipboard.parkDuration / 60)
         let onClipboard = parked
             ? " It is on the clipboard for the next \(minutes) minutes - press ⌘V where you want it."
@@ -906,8 +931,16 @@ actor TranscriptionPipeline {
             return
         }
         alert.alertStyle = .warning
-        alert.addButton(withTitle: "OK")
-        alert.runModal()
+        let ok = alert.addButton(withTitle: "OK")
+        ok.target = InsertionAlertCloser.shared
+        ok.action = #selector(InsertionAlertCloser.close(_:))
+        alert.layout()
+        let window = alert.window
+        window.level = .floating
+        window.center()
+        insertionFailureAlert = alert
+        window.orderFrontRegardless()
+        Log.ui.notice("Insertion failure alert shown")
     }
 
     /// Maps the user-facing speed mode to the Groq model name.
