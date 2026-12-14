@@ -918,24 +918,32 @@ actor TranscriptionPipeline {
     }
 
     /// Refinement is only useful when there are fillers, self-corrections, or
-    /// long sentences to punctuate. For tiny commands, Whisper's raw output is
-    /// already fine — skipping saves the entire GPT-OSS round-trip.
+    /// long sentences to punctuate. For tiny commands the speech model's raw
+    /// output is already fine — skipping saves the entire GPT-OSS round-trip.
+    ///
+    /// Words are compared, not substrings: Parakeet keeps fillers and puts
+    /// them anywhere, with punctuation attached ("Um, so", "what was that
+    /// about uh"), while "umbrella" or "periodically" hold no filler or
+    /// command at all.
     private static func shouldSkipRefinement(rawTranscript: String) -> Bool {
-        let trimmed = rawTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
-        let wordCount = trimmed.split { $0.isWhitespace }.count
-        guard wordCount <= 6 else { return false }
+        guard rawTranscript.split(whereSeparator: \.isWhitespace).count <= 6 else { return false }
+        let words = rawTranscript.lowercased()
+            .split { !$0.isLetter && $0 != "'" && $0 != "\u{2019}" }
+            .map(String.init)
 
-        let lower = trimmed.lowercased()
-        let fillerMarkers = [" um ", " uh ", " like ", " you know ", "i mean", "kind of", "sort of"]
-        for marker in fillerMarkers where lower.contains(marker) {
-            return false
+        let fillerWords: Set<String> = ["um", "umm", "uh", "uhh", "uhm", "er", "erm", "hmm", "like"]
+        if words.contains(where: fillerWords.contains) { return false }
+
+        // Multi-word fillers, and dictation commands GPT-OSS converts to symbols.
+        let phrases: [[String]] = [
+            ["you", "know"], ["i", "mean"], ["kind", "of"], ["sort", "of"],
+            ["comma"], ["period"], ["question", "mark"], ["exclamation", "point"],
+            ["new", "line"], ["new", "paragraph"]
+        ]
+        let hasPhrase = phrases.contains { phrase in
+            words.indices.contains { words[$0...].starts(with: phrase) }
         }
-        // No dictation-command words → nothing for GPT-OSS to convert.
-        let commands = ["comma", "period", "question mark", "exclamation point", "new line", "new paragraph"]
-        for c in commands where lower.contains(c) {
-            return false
-        }
-        return true
+        return !hasPhrase
     }
 
     // MARK: - Providers and training data

@@ -94,13 +94,19 @@ enum RefinementOutputGuard {
             }
         }
 
-        // Question replaced by a declarative response. Whisper normally
-        // supplies question marks; the structural fallback covers unpunctuated
+        // Question replaced by a declarative response. Speech models normally
+        // supply question marks; the structural fallback covers unpunctuated
         // "what is..." and "can you..." transcriptions. A faithful copy that
-        // merely lost a question mark Whisper put on a statement is not an
-        // answer.
+        // merely lost a question mark is not an answer. In a long dictation a
+        // question is often rhetorical ("what happens then? it disconnects"),
+        // and cleanup restating it adds a few words of its own, so the
+        // allowance grows with the dictation: one new word per ten the speaker
+        // said, and 70% of the speaker's words must survive, which leaves room
+        // to drop an aside like "what do you think?". Short questions keep the
+        // allowance of one new word.
         if rawIsQuestion, !looksLikeQuestion(refined) {
-            let faithful = comparison.novelCount <= 1 && comparison.retention(from: 0) >= 0.8
+            let allowedNovel = max(1, comparison.rawContentCount / 10)
+            let faithful = comparison.novelCount <= allowedNovel && comparison.retention(from: 0) >= 0.7
             if !faithful {
                 return .questionWasAnswered
             }
@@ -317,13 +323,31 @@ enum RefinementOutputGuard {
         }
     }
 
-    /// Crude suffix folding so tidied inflections ("ship" → "shipping") and
-    /// possessives ("John's" → "johns") still match.
+    /// Crude suffix folding so the tense and number tidying that cleanup does
+    /// ("create" → "created", "stop" → "stopped", "try" → "tried") and
+    /// possessives ("John's" → "johns") still match. A word the model only
+    /// re-inflected must never count as one the speaker didn't say: in a short
+    /// sentence after a question, that alone reads as an answer.
     private static func stem(_ token: String) -> String {
-        for suffix in ["ing", "ed", "s"] where token.count > suffix.count + 2 && token.hasSuffix(suffix) {
-            return String(token.dropLast(suffix.count))
+        var word = token
+        var strippedVerbSuffix = false
+        if word.count > 4, word.hasSuffix("ies") || word.hasSuffix("ied") {
+            word = String(word.dropLast(3)) + "y"
+        } else if let suffix = ["ing", "ed", "es", "s"].first(where: { word.count > $0.count + 2 && word.hasSuffix($0) }),
+                  !(suffix == "s" && word.hasSuffix("ss")) {
+            word = String(word.dropLast(suffix.count))
+            strippedVerbSuffix = suffix == "ing" || suffix == "ed"
         }
-        return token
+        // "stopped" → "stopp" → "stop"; "falling" keeps its "ll".
+        if strippedVerbSuffix, let last = word.last, word.count > 3,
+           word.dropLast().last == last, !"aeioulsz".contains(last) {
+            word = String(word.dropLast())
+        }
+        // "create" and "created" both fold to "creat".
+        if word.count > 3, word.hasSuffix("e") {
+            word = String(word.dropLast())
+        }
+        return word
     }
 
     /// Rule 4 cues ("question mark", "new line") become symbols, so their words

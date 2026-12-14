@@ -97,6 +97,26 @@ struct GuardCase: CustomTestStringConvertible, Sendable {
         refined: "I was wondering if you could send the deck over."
     ),
     GuardCase(
+        name: "tidied verb ending after a question",
+        raw: "i didn't ask for that widget right? i don't know why did you create the second one",
+        refined: "I didn't ask for that widget, right? I don't know why you created the second one."
+    ),
+    GuardCase(
+        name: "tidied tense with doubled consonant and y to ied",
+        raw: "did the job finish? i think it stop so we try again",
+        refined: "Did the job finish? I think it stopped, so we tried again."
+    ),
+    GuardCase(
+        name: "long dictation with a rhetorical question restated",
+        raw: "so i'm basically scanning the qr code with my phone and my phone is acting as a personal hotspot. so when i turn on the hotspot what happens on the iphone? it turns off the Wi-Fi. so when you scan the code it opens some local page right? some local address. so when the Wi-Fi is off you can't reach that website and the pairing just fails every single time",
+        refined: "I'm scanning the QR code with my phone, and my phone is acting as a personal hotspot. When I turn on the hotspot, the iPhone automatically turns off its Wi-Fi. When you scan the code, it opens a local page at a local address. When the Wi-Fi is off, you can't reach that website, so pairing immediately fails every single time."
+    ),
+    GuardCase(
+        name: "long dictation with an aside question dropped",
+        raw: "so i have this photo basically and i wanted to basically turn it into a 3d model using the slicer studio app. so it is asking for a prompt basically. so i am going to upload this photo and what prompt should i give so that it creates the actual model. i mean the background is fine but i want a really clean model, something like that. what do you think? and i have very limited filament colors like black white uh brown blue and yellow. so keep that in mind and give me a prompt",
+        refined: "I have a photo and want to turn it into a 3D model using the Slicer Studio app. It needs a prompt. I'll upload this photo and need a suitable prompt so it creates the actual model. The background is fine, but I want a clean model. My filament colors are limited: black, white, brown, blue and yellow. Give me a prompt."
+    ),
+    GuardCase(
         name: "statement starting with what",
         raw: "what i'm saying is we should ship the release on thursday",
         refined: "What I'm saying is we should ship the release on Thursday."
@@ -155,6 +175,11 @@ func acceptsFaithfulCleanup(_ testCase: GuardCase) {
         name: "unpunctuated question answered with yes",
         raw: "is it going to rain in seattle this weekend",
         refined: "Yes, expect showers on Saturday."
+    ), .questionWasAnswered),
+    (GuardCase(
+        name: "long question answered while its context is kept",
+        raw: "so we are picking a database for the new billing service and the team keeps going back and forth between the options. what database should we use for the billing service given the reporting needs and the expected traffic?",
+        refined: "We are picking a database for the new billing service, and the team keeps going back and forth between the options. For the billing service, given the reporting needs and expected traffic, use PostgreSQL with read replicas and partitioned ledger tables."
     ), .questionWasAnswered),
     (GuardCase(
         name: "compose command fulfilled",
