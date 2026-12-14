@@ -26,8 +26,26 @@ final class GroqClient: @unchecked Sendable {
         // Bounds the whole request, upload included. A 5-minute dictation is
         // ~9.6 MB of WAV, which needs ~80s on a 1 Mbps uplink.
         config.timeoutIntervalForResource = 180
-        config.waitsForConnectivity = true
+        // Fail at once when the Mac is offline. Waiting for a connection held
+        // every request for the whole resource timeout, three attempts in a
+        // row: a dictation sat on "Refining" for about nine minutes before
+        // the raw transcript was inserted, and Whisper took as long to say
+        // there is no internet.
+        config.waitsForConnectivity = false
         return URLSession(configuration: config)
+    }
+
+    /// Errors that say the Mac has no route to the internet at all. A retry a
+    /// second or three later only delays the fallback, so these are not
+    /// retried. Other network errors (a dropped connection, a timeout) are.
+    private static func isOffline(_ error: Error) -> Bool {
+        guard let urlError = error as? URLError else { return false }
+        switch urlError.code {
+        case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff:
+            return true
+        default:
+            return false
+        }
     }
 
     /// `URLSession.data(for:)` honours `Task.isCancelled`, so wrapping callers
@@ -112,6 +130,10 @@ final class GroqClient: @unchecked Sendable {
             } catch let error as APIError {
                 throw error
             } catch {
+                if Self.isOffline(error) {
+                    Log.api.error("\(path, privacy: .public) offline: \(error.localizedDescription, privacy: .public); not retried")
+                    throw APIError.networkError(error)
+                }
                 if attempt < maxRetries {
                     let delay = backoffIntervals[min(attempt, backoffIntervals.count - 1)]
                     Log.api.notice("\(path, privacy: .public) network error: \(error.localizedDescription, privacy: .public); retrying in \(delay, privacy: .public)s")
