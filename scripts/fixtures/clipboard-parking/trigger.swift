@@ -10,7 +10,12 @@
 // what was clicked: a click beside a text area takes its focus away. Pass a
 // point on the field to click where a user dictating into it would.
 //
-// Usage: trigger <hold-seconds> [<x> <y>]   (global points, top-left origin)
+// With a tap length, a second press of that length follows 20 ms after the hold,
+// closer than a second process could start: an accidental tap right after a
+// dictation.
+//
+// Usage: trigger <hold-seconds> [<x> <y> [<tap-seconds>]]
+//        (global points, top-left origin)
 import Cocoa
 
 let args = CommandLine.arguments
@@ -34,3 +39,9 @@ func post(_ type: CGEventType) {
 post(.otherMouseDown)
 Thread.sleep(forTimeInterval: hold)
 post(.otherMouseUp)
+if args.count > 4, let tap = Double(args[4]) {
+    Thread.sleep(forTimeInterval: 0.02)
+    post(.otherMouseDown)
+    Thread.sleep(forTimeInterval: tap)
+    post(.otherMouseUp)
+}

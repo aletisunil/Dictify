@@ -25,6 +25,16 @@ final class HistoryStore: ObservableObject {
         save()
     }
 
+    /// Gives a dictation, added once it was transcribed, its final text. An
+    /// entry the user cleared or corrected in the meantime stays as they left
+    /// it.
+    func finish(_ id: UUID, refinedText: String) {
+        guard let index = records.firstIndex(where: { $0.id == id }),
+              !records[index].edited, records[index].refinedText != refinedText else { return }
+        records[index].refinedText = refinedText
+        save()
+    }
+
     func clear() {
         records.removeAll()
         save()

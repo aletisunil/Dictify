@@ -57,12 +57,16 @@ actor TranscriptionPipeline {
     private let mediaController: MediaPlaybackController
 
     private var maxRecordingTask: Task<Void, Never>?
-    private var processingTask: Task<Void, Never>?
     /// Monotonic token identifying the latest start/stop/cancel/interruption
     /// transition. `startRecording` snapshots it and re-checks after suspension
     /// points: a mismatch means another transition interleaved via actor
     /// reentrancy and now owns the pipeline state.
     private var startGeneration = 0
+    /// True from the moment a start is accepted until that recording is
+    /// stopped, cancelled or interrupted. A press during processing is refused
+    /// by `startRecording` and opens nothing, so its release has nothing to
+    /// cancel.
+    private var recordingIsOpen = false
     /// Inputs `startRecording` needs from the main actor, snapshotted in a
     /// single hop so the hotkey→capture path pays one context switch, not four.
     private struct StartContext {
@@ -203,6 +207,7 @@ actor TranscriptionPipeline {
             return
         }
 
+        recordingIsOpen = true
         targetContextTask?.cancel()
         targetContextTask = context.targetRequest.map { request in
             Task.detached { await TargetContextReader.read(request) }
@@ -268,6 +273,7 @@ actor TranscriptionPipeline {
             guard generation == startGeneration else {
                 return
             }
+            recordingIsOpen = false
             await MainActor.run {
                 appState.pipelineState = .error("Microphone unavailable")
                 appState.audioLevels = Array(repeating: 0, count: 15)
@@ -279,6 +285,7 @@ actor TranscriptionPipeline {
 
     func stopRecording() async {
         startGeneration &+= 1
+        recordingIsOpen = false
         guard activeSource.isRecording else {
             await stopElapsedTimer()
             await resumeMediaIfNeeded()
@@ -329,9 +336,10 @@ actor TranscriptionPipeline {
         let dictation = dictationCount
         targetContextTask = nil
         self.correctionTarget = nil
-        processingTask?.cancel()
-        processingTask = Task { [weak self] in
-            await self?.processCapturedAudio(
+        // Nothing cancels this task: a finished recording always goes on to
+        // insertion and History.
+        Task {
+            await processCapturedAudio(
                 pcmData: pcmData,
                 duration: duration,
                 recordedAt: recordedAt,
@@ -445,7 +453,6 @@ actor TranscriptionPipeline {
         let transcriptText: String
         let primaryStart = ContinuousClock.now
         do {
-            try Task.checkCancellation()
             let primary = try await transcriber.transcribe(audio, with: primaryProvider, dictionaryPrompt: dictPrompt)
             transcriptText = primary.text
             Log.pipelineSignpost.endInterval("upload", state)
@@ -479,6 +486,19 @@ actor TranscriptionPipeline {
         // Misheard forms the user corrected before, and that are not real
         // words, are fixed before anything else sees the transcript.
         let rawTranscript = await MainActor.run { dictionaryStore.applyLearnedReplacements(to: transcriptText) }
+
+        // In History before anything else can go wrong: whatever happens to
+        // refinement, insertion or the app itself, the words are kept. The
+        // entry gets its final text once that has been inserted.
+        await MainActor.run {
+            historyStore.add(TranscriptionRecord(
+                id: dictationID,
+                rawText: transcriptText,
+                refinedText: rawTranscript,
+                durationSeconds: duration,
+                provider: primaryProvider
+            ))
+        }
 
         // Read in the background since recording started. Normally done by
         // now; if a cold browser is still building its page tree, cancelling
@@ -547,7 +567,6 @@ actor TranscriptionPipeline {
                 }
             }
             do {
-                try Task.checkCancellation()
                 // The output guard compares against the transcript both as
                 // spoken and with matched cues expanded, since the model may or
                 // may not expand a cue. Clipboard stays a literal placeholder,
@@ -556,6 +575,13 @@ actor TranscriptionPipeline {
                     ? await MainActor.run { snippetStore.expandCues(in: rawTranscript, resolvingClipboard: false) }
                     : nil
                 let dictionaryTerms = await MainActor.run { dictionaryStore.entries.map(\.term) }
+                #if DEBUG
+                // Holds the refining stage open for E2E runs, which must act
+                // inside it: -debugRefinementDelay '<real>4</real>'.
+                if let delay = UserDefaults.standard.object(forKey: "debugRefinementDelay") as? Double {
+                    try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                }
+                #endif
                 let output = try await gptOssService.refine(
                     rawTranscript: rawTranscript,
                     dictionaryContext: dictContext,
@@ -575,15 +601,6 @@ actor TranscriptionPipeline {
                 refinementRecord?.output = output.modelOutput
                 refinementRecord?.error = output.guardRejection.map { "Output guard: \($0)" }
                 refinementRecord?.latencyMs = Self.milliseconds(since: refineStart)
-            } catch APIError.cancelled, is CancellationError {
-                Log.pipelineSignpost.endInterval("refine", refineState)
-                Log.pipeline.notice("Refinement cancelled by user")
-                await MainActor.run {
-                    appState.pipelineState = .idle
-                    appState.audioLevels = Array(repeating: 0, count: 15)
-                    appState.recordingElapsed = 0
-                }
-                return
             } catch {
                 Log.pipeline.notice("Refinement failed, using raw transcript: \(error.localizedDescription, privacy: .public)")
                 finalText = rawTranscript
@@ -600,15 +617,6 @@ actor TranscriptionPipeline {
                 }
             }
             Log.pipelineSignpost.endInterval("refine", refineState)
-        }
-
-        if Task.isCancelled {
-            await MainActor.run {
-                appState.pipelineState = .idle
-                appState.audioLevels = Array(repeating: 0, count: 15)
-                appState.recordingElapsed = 0
-            }
-            return
         }
 
         // Snippet expansion: the refinement model handles misheard/reformatted
@@ -650,15 +658,6 @@ actor TranscriptionPipeline {
         // Wait for the 100ms focus-handoff window we kicked off at the start of
         // processing; by now it has almost certainly already elapsed.
         _ = await focusHandoffTask.value
-        if Task.isCancelled {
-            Log.pipelineSignpost.endInterval("insert", insertState)
-            await MainActor.run {
-                appState.pipelineState = .idle
-                appState.audioLevels = Array(repeating: 0, count: 15)
-                appState.recordingElapsed = 0
-            }
-            return
-        }
         // Fit the text to the words around the cursor as it is now: the user
         // may have moved to another field or spot while Dictify transcribed.
         // When the field cannot be read now, the text goes in as it is.
@@ -674,13 +673,6 @@ actor TranscriptionPipeline {
             startCorrectionWatch(correctionTarget, inserted: insertion, dictation: dictation)
         }
 
-        let record = TranscriptionRecord(
-            id: dictationID,
-            rawText: transcriptText,
-            refinedText: finalText,
-            durationSeconds: duration,
-            provider: primaryProvider
-        )
         let transcribedText = finalText
         if let recorder, var refinementRecord {
             refinementRecord.finalText = transcribedText
@@ -688,7 +680,7 @@ actor TranscriptionPipeline {
             Task.detached(priority: .utility) { await recorder.saveRefinement(id: dictationID, refinementRecord) }
         }
         await MainActor.run {
-            historyStore.add(record)
+            historyStore.finish(dictationID, refinedText: transcribedText)
             statsStore.record(text: transcribedText, durationSeconds: duration)
             dictionaryStore.recordUse(in: transcribedText)
         }
@@ -712,11 +704,17 @@ actor TranscriptionPipeline {
         case notInserted
     }
 
+    /// Discards the recording that a tap on the activation key started. A tap
+    /// while an earlier dictation is transcribed or refined started none, and
+    /// must leave that dictation and its state alone.
     func cancelRecording() async {
         startGeneration &+= 1
+        guard recordingIsOpen else {
+            Log.pipeline.notice("Tap ignored: it started no recording")
+            return
+        }
+        recordingIsOpen = false
         cancelMaxDurationStop()
-        processingTask?.cancel()
-        processingTask = nil
         dropTargetContext()
         activeSource.stopCapture()
         await stopElapsedTimer()
@@ -732,6 +730,7 @@ actor TranscriptionPipeline {
     /// (device change, system sleep, buffer overflow, converter error).
     private func handleInterruption(_ reason: AudioEngineInterruption) async {
         startGeneration &+= 1
+        recordingIsOpen = false
         Log.pipeline.notice("Audio capture interrupted: \(String(describing: reason), privacy: .public)")
         cancelMaxDurationStop()
         dropTargetContext()
