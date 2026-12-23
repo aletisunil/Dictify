@@ -44,6 +44,7 @@
 		A100000B1 /* PasteboardStash.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000B1 /* PasteboardStash.swift */; };
 		A100000B2 /* PasteVerifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000B2 /* PasteVerifier.swift */; };
 		A10000013 /* PermissionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000013 /* PermissionManager.swift */; };
+		A10000CA0 /* AccessibilityAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000CA0 /* AccessibilityAccess.swift */; };
 		A10000014 /* TranscriptionPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000014 /* TranscriptionPipeline.swift */; };
 		A10000015 /* DictionaryEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000015 /* DictionaryEntry.swift */; };
 		A10000016 /* Snippet.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000016 /* Snippet.swift */; };
@@ -62,7 +63,15 @@
 		A10000031 /* SnippetsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000031 /* SnippetsSettingsView.swift */; };
 		A10000032 /* APISettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000032 /* APISettingsView.swift */; };
 		A10000033 /* AboutSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000033 /* AboutSettingsView.swift */; };
-		A10000034 /* PermissionOnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000034 /* PermissionOnboardingView.swift */; };
+		A10000C10 /* OnboardingFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000C10 /* OnboardingFlow.swift */; };
+		A10000C20 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000C20 /* OnboardingView.swift */; };
+		A10000C30 /* OnboardingColumn.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000C30 /* OnboardingColumn.swift */; };
+		A10000C40 /* OnboardingStage.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000C40 /* OnboardingStage.swift */; };
+		A10000C50 /* OnboardingLine.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000C50 /* OnboardingLine.swift */; };
+		A10000C60 /* OnboardingStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000C60 /* OnboardingStyle.swift */; };
+		A10000C70 /* OnboardingWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000C70 /* OnboardingWindow.swift */; };
+		A10000C80 /* MicrophoneMeter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000C80 /* MicrophoneMeter.swift */; };
+		A10000C90 /* LoginItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000C90 /* LoginItem.swift */; };
 		A10000035 /* WAVEncoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000035 /* WAVEncoder.swift */; };
 		A10000036 /* MultipartFormData.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000036 /* MultipartFormData.swift */; };
 		A10000037 /* Constants.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000037 /* Constants.swift */; };
@@ -137,6 +146,7 @@
 		B100000B1 /* PasteboardStash.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasteboardStash.swift; sourceTree = "<group>"; };
 		B100000B2 /* PasteVerifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasteVerifier.swift; sourceTree = "<group>"; };
 		B10000013 /* PermissionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionManager.swift; sourceTree = "<group>"; };
+		B10000CA0 /* AccessibilityAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessibilityAccess.swift; sourceTree = "<group>"; };
 		B10000014 /* TranscriptionPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptionPipeline.swift; sourceTree = "<group>"; };
 		B10000015 /* DictionaryEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictionaryEntry.swift; sourceTree = "<group>"; };
 		B10000016 /* Snippet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Snippet.swift; sourceTree = "<group>"; };
@@ -155,7 +165,15 @@
 		B10000031 /* SnippetsSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnippetsSettingsView.swift; sourceTree = "<group>"; };
 		B10000032 /* APISettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APISettingsView.swift; sourceTree = "<group>"; };
 		B10000033 /* AboutSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutSettingsView.swift; sourceTree = "<group>"; };
-		B10000034 /* PermissionOnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionOnboardingView.swift; sourceTree = "<group>"; };
+		B10000C10 /* OnboardingFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingFlow.swift; sourceTree = "<group>"; };
+		B10000C20 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
+		B10000C30 /* OnboardingColumn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingColumn.swift; sourceTree = "<group>"; };
+		B10000C40 /* OnboardingStage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingStage.swift; sourceTree = "<group>"; };
+		B10000C50 /* OnboardingLine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingLine.swift; sourceTree = "<group>"; };
+		B10000C60 /* OnboardingStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingStyle.swift; sourceTree = "<group>"; };
+		B10000C70 /* OnboardingWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingWindow.swift; sourceTree = "<group>"; };
+		B10000C80 /* MicrophoneMeter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MicrophoneMeter.swift; sourceTree = "<group>"; };
+		B10000C90 /* LoginItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginItem.swift; sourceTree = "<group>"; };
 		B10000035 /* WAVEncoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WAVEncoder.swift; sourceTree = "<group>"; };
 		B10000036 /* MultipartFormData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultipartFormData.swift; sourceTree = "<group>"; };
 		B10000037 /* Constants.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Constants.swift; sourceTree = "<group>"; };
@@ -275,6 +293,7 @@
 				B100000A3 /* AudioCaptureSource.swift */,
 				B10000090 /* MediaPlaybackController.swift */,
 				B10000006 /* AudioLevelProvider.swift */,
+				B10000C80 /* MicrophoneMeter.swift */,
 			);
 			path = Audio;
 			sourceTree = "<group>";
@@ -306,6 +325,7 @@
 			isa = PBXGroup;
 			children = (
 				B10000013 /* PermissionManager.swift */,
+				B10000CA0 /* AccessibilityAccess.swift */,
 			);
 			path = Permissions;
 			sourceTree = "<group>";
@@ -388,7 +408,13 @@
 		D10000016 /* Onboarding */ = {
 			isa = PBXGroup;
 			children = (
-				B10000034 /* PermissionOnboardingView.swift */,
+				B10000C10 /* OnboardingFlow.swift */,
+				B10000C20 /* OnboardingView.swift */,
+				B10000C30 /* OnboardingColumn.swift */,
+				B10000C40 /* OnboardingStage.swift */,
+				B10000C50 /* OnboardingLine.swift */,
+				B10000C60 /* OnboardingStyle.swift */,
+				B10000C70 /* OnboardingWindow.swift */,
 			);
 			path = Onboarding;
 			sourceTree = "<group>";
@@ -399,6 +425,7 @@
 				B10000035 /* WAVEncoder.swift */,
 				B10000036 /* MultipartFormData.swift */,
 				B10000037 /* Constants.swift */,
+				B10000C90 /* LoginItem.swift */,
 				B10000043 /* Log.swift */,
 				B10000044 /* TokenBudget.swift */,
 			);
@@ -606,6 +633,7 @@
 				A100000B1 /* PasteboardStash.swift in Sources */,
 				A100000B2 /* PasteVerifier.swift in Sources */,
 				A10000013 /* PermissionManager.swift in Sources */,
+				A10000CA0 /* AccessibilityAccess.swift in Sources */,
 				A10000014 /* TranscriptionPipeline.swift in Sources */,
 				A10000095 /* TargetContext.swift in Sources */,
 				A10000096 /* TargetContextReader.swift in Sources */,
@@ -631,7 +659,15 @@
 				A10000031 /* SnippetsSettingsView.swift in Sources */,
 				A10000032 /* APISettingsView.swift in Sources */,
 				A10000033 /* AboutSettingsView.swift in Sources */,
-				A10000034 /* PermissionOnboardingView.swift in Sources */,
+				A10000C10 /* OnboardingFlow.swift in Sources */,
+				A10000C20 /* OnboardingView.swift in Sources */,
+				A10000C30 /* OnboardingColumn.swift in Sources */,
+				A10000C40 /* OnboardingStage.swift in Sources */,
+				A10000C50 /* OnboardingLine.swift in Sources */,
+				A10000C60 /* OnboardingStyle.swift in Sources */,
+				A10000C70 /* OnboardingWindow.swift in Sources */,
+				A10000C80 /* MicrophoneMeter.swift in Sources */,
+				A10000C90 /* LoginItem.swift in Sources */,
 				A10000035 /* WAVEncoder.swift in Sources */,
 				A10000036 /* MultipartFormData.swift in Sources */,
 				A10000037 /* Constants.swift in Sources */,

@@ -235,7 +235,7 @@ struct TranscriptionSettingsView: View {
         case .notDownloaded:
             return "\(languages) · about \(model == .tdtV2 ? "470" : "490") MB download"
         case .failed:
-            return "\(languages) · download failed"
+            return "\(languages) · not ready"
         case .downloading(let fraction, let detail):
             return "\(detail) · \(Int((fraction * 100).rounded()))%"
         case .removing:

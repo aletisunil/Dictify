@@ -83,6 +83,27 @@ final class DictifySettings {
         set { defaults.set(newValue, forKey: "hasCompletedOnboarding") }
     }
 
+    /// The setup page a new user is on. Nil before the setup starts and after
+    /// it is finished, so it also tells an unfinished setup from a lost
+    /// `hasCompletedOnboarding`.
+    var onboardingStep: Int? {
+        get { defaults.object(forKey: "onboardingStep") as? Int }
+        set { defaults.set(newValue, forKey: "onboardingStep") }
+    }
+
+    /// Dictate with the middle mouse button as well as the activation key.
+    var middleMouseEnabled: Bool {
+        get { defaults.bool(forKey: KeyMonitor.middleMouseEnabledKey) }
+        set { defaults.set(newValue, forKey: KeyMonitor.middleMouseEnabledKey) }
+    }
+
+    /// `middleMouseEnabled` as it was before the first-run setup, which turns it
+    /// on to try it out. Means something only while `onboardingStep` is set.
+    var middleMouseEnabledBeforeSetup: Bool? {
+        get { defaults.object(forKey: "middleMouseEnabledBeforeSetup") as? Bool }
+        set { defaults.set(newValue, forKey: "middleMouseEnabledBeforeSetup") }
+    }
+
     /// "quality" (openai/gpt-oss-120b) or "fast" (openai/gpt-oss-20b).
     var refinementSpeedMode: String {
         get { defaults.string(forKey: "refinementSpeedMode") ?? "quality" }
@@ -117,8 +138,13 @@ final class DictifySettings {
     /// once it is downloaded; until then the pipeline reports it missing
     /// rather than sending the audio to the cloud.
     var transcriptionProvider: TranscriptionProvider {
-        get { defaults.string(forKey: Keys.transcriptionProvider).flatMap(TranscriptionProvider.init(rawValue:)) ?? .default }
+        get { storedTranscriptionProvider ?? .default }
         set { defaults.set(newValue.rawValue, forKey: Keys.transcriptionProvider) }
+    }
+
+    /// The model the user chose, or nil when none was ever chosen.
+    var storedTranscriptionProvider: TranscriptionProvider? {
+        defaults.string(forKey: Keys.transcriptionProvider).flatMap(TranscriptionProvider.init(rawValue:))
     }
 
     /// Training mode, an experimental setting. When on, every dictation is

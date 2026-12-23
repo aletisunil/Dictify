@@ -1,3 +1,4 @@
+import LocalASR
 import SwiftUI
 import AppKit
 
@@ -65,7 +66,9 @@ struct MainWindowView: View {
                 .frame(minWidth: 640)
         }
         .navigationSplitViewStyle(.balanced)
-        .frame(minWidth: 900, minHeight: 620)
+        // With the toolbar this makes a window of 640, the size of the setup
+        // that it takes over from.
+        .frame(minWidth: 900, minHeight: 588)
         // App-wide accent: clay sidebar selection, toggles, and prominent
         // buttons instead of the cool system blue that fought the cream.
         .tint(Color.appAccent)
@@ -174,7 +177,12 @@ struct MainWindowView: View {
 
     private var statusTint: Color {
         switch appState.pipelineState {
-        case .idle: return appState.hasAPIKeyConfigured ? .appReady : .appAlert
+        case .idle:
+            switch appState.readiness {
+            case .ready: return .appReady
+            case .modelDownloading: return .appWorking
+            case .needsAPIKey, .modelMissing: return .appAlert
+            }
         case .recording: return .appAlert
         case .transcribing, .refining, .inserting: return .appWorking
         case .error: return .appAlert
@@ -182,9 +190,14 @@ struct MainWindowView: View {
     }
 
     private var statusFooterLabel: String {
-        if !appState.hasAPIKeyConfigured { return "API key required" }
         switch appState.pipelineState {
-        case .idle: return "Ready"
+        case .idle:
+            switch appState.readiness {
+            case .ready: return "Ready"
+            case .needsAPIKey: return "API key required"
+            case .modelDownloading: return "Downloading speech model"
+            case .modelMissing: return "Speech model required"
+            }
         case .recording: return "Listening…"
         case .transcribing: return "Transcribing…"
         case .refining: return "Refining…"
@@ -200,7 +213,8 @@ struct MainWindowView: View {
         switch selection {
         case .home:
             HomeView(onJumpToHistory: { selection = .history },
-                     onJumpToAPI: { selection = .api })
+                     onJumpToAPI: { selection = .api },
+                     onJumpToTranscription: { selection = .transcription })
                 .environmentObject(appState)
         case .history:
             HistoryView()
@@ -253,6 +267,7 @@ struct HomeView: View {
     @State private var isRequestingAccessibilityPermission = false
     let onJumpToHistory: () -> Void
     let onJumpToAPI: () -> Void
+    let onJumpToTranscription: () -> Void
 
     var body: some View {
         ScrollView {
@@ -263,8 +278,15 @@ struct HomeView: View {
                     permissionBanner
                 }
 
-                if !appState.hasAPIKeyConfigured {
+                switch appState.readiness {
+                case .ready:
+                    EmptyView()
+                case .needsAPIKey:
                     apiKeyBanner
+                case .modelDownloading, .modelMissing:
+                    if let models = appState.speechModels, let model = appState.settings.transcriptionProvider.parakeetModel {
+                        SpeechModelBanner(models: models, model: model, onOpenSettings: onJumpToTranscription)
+                    }
                 }
 
                 statsRow
@@ -341,7 +363,11 @@ struct HomeView: View {
     private var heroTitle: String {
         switch appState.pipelineState {
         case .idle:
-            return appState.hasAPIKeyConfigured ? "Ready to dictate" : "Set up Dictify"
+            switch appState.readiness {
+            case .ready: return "Ready to dictate"
+            case .modelDownloading: return "Almost ready"
+            case .needsAPIKey, .modelMissing: return "Set up Dictify"
+            }
         case .recording: return "Listening"
         case .transcribing: return "Transcribing"
         case .refining: return "Refining"
@@ -351,17 +377,19 @@ struct HomeView: View {
     }
 
     private var heroSubtitle: String {
-        if !appState.hasAPIKeyConfigured {
-            return "Add your Groq API key to begin — it is stored in Apple Keychain."
-        }
         switch appState.pipelineState {
         case .recording: return "Release to transcribe. Tap the key briefly to cancel."
         case .transcribing: return "Turning your speech into text."
         case .refining: return "Polishing text with GPT-OSS."
         case .inserting: return "Pasting into the active app."
         case .error: return "Check the status and try again."
-        default:
-            return "Hold the activation key anywhere on macOS and speak."
+        case .idle:
+            switch appState.readiness {
+            case .ready: return "Hold the activation key anywhere on macOS and speak."
+            case .needsAPIKey: return "Add your Groq API key to begin. It is stored in Apple Keychain."
+            case .modelDownloading: return "You can dictate as soon as the speech model is here."
+            case .modelMissing: return "Download the speech model to begin."
+            }
         }
     }
 
@@ -432,7 +460,7 @@ struct HomeView: View {
     }
 
     private var axButtonLabel: String {
-        isRequestingAccessibilityPermission ? "Check Again" : "Open Accessibility Settings"
+        isRequestingAccessibilityPermission ? "Check Again" : "Open System Settings"
     }
 
     private func handleMicrophoneAction() {
@@ -479,9 +507,9 @@ struct HomeView: View {
     }
 
     private func missingLabel(mic: Bool, ax: Bool) -> String {
-        if mic && ax { return "Microphone and Accessibility" }
+        if mic && ax { return "Microphone and \(AccessibilityAccess.pageName)" }
         if mic { return "Microphone" }
-        return "Accessibility"
+        return AccessibilityAccess.pageName
     }
 
     private var apiKeyBanner: some View {
@@ -764,6 +792,40 @@ struct StatCard: View {
             RoundedRectangle(cornerRadius: 10)
                 .stroke(Color.appHairline, lineWidth: 1)
         )
+    }
+}
+
+/// Shown on Home while the chosen local model is not usable yet. A view of its
+/// own, so that download progress redraws only this.
+private struct SpeechModelBanner: View {
+    @ObservedObject var models: SpeechModelManager
+    let model: ParakeetModel
+    let onOpenSettings: () -> Void
+
+    var body: some View {
+        if case .downloading(let fraction, let detail) = models.state(of: model) {
+            HomeBanner(icon: "arrow.down.circle.fill", tint: .appAccent, title: "Downloading your speech model",
+                       message: "\(detail) · \(Int(fraction * 100))%") {
+                ProgressView(value: fraction)
+                    .progressViewStyle(.linear)
+                    .tint(Color.appAccent)
+            }
+        } else {
+            HomeBanner(icon: "waveform", tint: .appAccent, title: "Speech model needed",
+                       message: failure ?? "Dictify is set to transcribe on this Mac, and the speech model is not downloaded.") {
+                HStack(spacing: 8) {
+                    Button("Download") { models.download(model) }
+                        .buttonStyle(.borderedProminent)
+                    Button("Choose Another Model") { onOpenSettings() }
+                }
+                .controlSize(.small)
+            }
+        }
+    }
+
+    private var failure: String? {
+        guard case .failed(let message) = models.state(of: model) else { return nil }
+        return "The speech model is not ready: \(message)"
     }
 }
 

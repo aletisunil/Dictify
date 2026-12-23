@@ -2,7 +2,7 @@
 
 Hold `fn`, speak, get polished text anywhere on macOS.
 
-Dictify is a native macOS app that turns speech into clean, punctuated text and inserts it directly into whatever app you're focused on. It uses Groq Whisper for transcription and Groq GPT-OSS to strip fillers, resolve backtracks, and auto-punctuate on the fly.
+Dictify is a native macOS app that turns speech into clean, punctuated text and inserts it directly into whatever app you're focused on. It transcribes on your Mac with Parakeet, or in the cloud with Whisper on Groq. With a Groq key, GPT-OSS also strips fillers, resolves backtracks, and tidies the punctuation.
 
 ![Dictify](screenshots/home.png)
 
@@ -14,6 +14,13 @@ Dictify is a native macOS app that turns speech into clean, punctuated text and 
 Hold `fn` (or any shortcut you prefer) to record. Release to transcribe and insert. A minimal floating indicator at the bottom of the screen shows recording state and elapsed time - no windows to focus, no modes to switch. The audio engine is prewarmed at launch, so recording starts the instant you press the key.
 
 [![Watch the demo](https://img.youtube.com/vi/uoDtB8owK8Q/maxresdefault.jpg)](https://youtu.be/uoDtB8owK8Q)
+
+### On your Mac, or in the cloud
+
+- **On this Mac** - Parakeet runs on your Mac, offline and without an account. Your audio never leaves it. One download of about 500 MB, for English or for 25 European languages. Needs Apple silicon.
+- **In the cloud** - Whisper runs on Groq. Nothing to download, and it covers many more languages. Needs internet and a free Groq key.
+
+The first launch asks which one you want. You can change it at any time in the **Transcription** tab.
 
 ### AI refinement that matches where you're typing
 
@@ -47,7 +54,7 @@ Teach Dictify your custom terms, names, brands, and acronyms. They're injected i
 
 ### Bring your own Groq key
 
-Paste your key once - Dictify stores it in the macOS Keychain and verifies it with a one-click **Test Connection**. The models in use are shown right in the API tab.
+The key is optional with a model on your Mac: without it, your words are typed as you said them. Paste it once - Dictify stores it in the macOS Keychain and verifies it with a one-click **Test Connection**. The models in use are shown right in the API tab.
 
 ![API settings](screenshots/api.png)
 
@@ -63,7 +70,7 @@ Paste your key once - Dictify stores it in the macOS Keychain and verifies it wi
 - **Sound effects & visual feedback** - optional start/stop tones and an elapsed-time readout on the floating indicator.
 - **Optional Dock presence** - run as a menu-bar-only app or show in the Dock, your call.
 - **Launch at login** - one toggle, handled via `SMAppService`.
-- **Guided onboarding** - first launch walks you through permissions; replay the welcome tour anytime from General settings.
+- **Guided onboarding** - the first launch sets up your speech model, permissions and key, and ends with a real dictation. Quit halfway and it continues on the same page; replay it anytime from General settings.
 - **Local-first storage** - dictionary, snippets, and history live on your Mac in `~/Library/Application Support/Dictify/`.
 - **Keychain-encrypted API key** - your Groq API key never touches disk in plaintext.
 
@@ -72,8 +79,9 @@ Paste your key once - Dictify stores it in the macOS Keychain and verifies it wi
 ## Requirements
 
 - macOS 14 (Sonoma) or later
-- A [Groq API key](https://console.groq.com/keys) - the free tier is enough for typical personal use
-- **Microphone** and **Accessibility** permissions (Dictify walks you through granting both on first launch)
+- For transcription on your Mac: Apple silicon and about 500 MB of free space
+- For transcription in the cloud, and for AI refinement: a [Groq API key](https://console.groq.com/keys) - the free tier is enough for typical personal use
+- **Microphone** and **Accessibility** permissions (Dictify walks you through both on first launch). macOS 27.3 calls the second one **System & App Protection Override**: click **+** below the list, choose Dictify, then **Override System Protections**
 
 ## Install
 
@@ -104,8 +112,8 @@ No code signing is needed for local development. Releases are deliberately linke
 
 ## Configuration
 
-1. Launch Dictify - it walks you through granting Microphone + Accessibility permissions on first run.
-2. Open the **API** tab, paste your Groq API key, and hit **Test Connection** to confirm. The key is stored in the macOS Keychain.
+1. Launch Dictify - the setup covers the speech model, the permissions, your activation key and a first dictation.
+2. (Optional) If you skipped the Groq key, add it in the **API** tab and hit **Test Connection** to confirm. The key is stored in the macOS Keychain.
 3. (Optional) Under **General**, pick your activation key, tap/hold threshold, refinement model, and whether the tone should match the app you're dictating into.
 4. (Optional) Under **Dictionary**, add custom terms, names, or acronyms Dictify should bias toward.
 5. (Optional) Under **Snippets**, create spoken triggers that expand to longer text.
@@ -113,9 +121,15 @@ No code signing is needed for local development. Releases are deliberately linke
 
 ## Privacy
 
-Dictify sends recorded audio only to [Groq's API](https://groq.com/privacy-policy/) for transcription and refinement. There is no analytics, no telemetry, and no other network traffic. The app ships a privacy manifest declaring exactly what system APIs it touches and why.
+What leaves your Mac depends on what you choose:
 
-Your Groq API key is stored encrypted in the macOS Keychain. Your dictionary, snippets, and transcription history are stored as plain JSON under `~/Library/Application Support/Dictify/` - local to your Mac.
+- **Model on this Mac** - your audio stays on your Mac.
+- **Model in the cloud** - your recorded audio goes to [Groq's API](https://groq.com/privacy-policy/) for transcription.
+- **AI refinement**, with a Groq key - the transcribed text and a little of the text around your cursor go to Groq.
+
+Apart from that, Dictify only downloads the speech model and looks for app updates. There is no analytics and no telemetry. The app ships a privacy manifest declaring exactly what system APIs it touches and why.
+
+Your Groq API key is stored encrypted in the macOS Keychain and sent only to Groq. Your dictionary, snippets, and transcription history are stored as plain JSON under `~/Library/Application Support/Dictify/` - local to your Mac.
 
 Diagnostic logs stay on your Mac unless you explicitly choose to share them, and are redacted to strip API keys and dictated text before they leave the app.
 

@@ -5,6 +5,8 @@ import AVFoundation
 final class PermissionManager: ObservableObject {
     @Published var microphoneGranted = false
     @Published var accessibilityGranted = false
+    /// Allowed for some apps only, which is not enough. See `AccessibilityAccess`.
+    @Published private(set) var accessibilityLimited = false
     /// True when microphone access was previously denied — asking again via
     /// AVCaptureDevice.requestAccess is a no-op, so the UI must send the user
     /// to System Settings instead.
@@ -69,11 +71,13 @@ final class PermissionManager: ObservableObject {
     }
 
     func checkAccessibilityPermission() {
-        let trusted = AXIsProcessTrusted()
+        let trusted = AccessibilityAccess.isGranted
         if trusted != accessibilityGranted {
             Log.permissions.notice("Accessibility permission changed → \(trusted ? "granted" : "not granted", privacy: .public)")
         }
         accessibilityGranted = trusted
+        let limited = AccessibilityAccess.isLimited
+        if limited != accessibilityLimited { accessibilityLimited = limited }
     }
 
     func requestAccessibilityPermission() {
@@ -81,19 +85,19 @@ final class PermissionManager: ObservableObject {
         // AXIsProcessTrustedWithOptions(prompt:true) will re-show the dialog even
         // after the user already granted permission, which is what they see as a
         // "stuck" popup when returning from System Settings.
-        guard !AXIsProcessTrusted() else {
+        guard !AccessibilityAccess.isGranted else {
             checkAccessibilityPermission()
             return
         }
-        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-        AXIsProcessTrustedWithOptions(options)
+        AccessibilityAccess.request()
         checkAccessibilityPermission()
     }
 
     func openAccessibilitySettings(showSystemPrompt: Bool = false) {
         // Opening the pane is silent by default. The system Accessibility alert
         // should only appear from an explicit onboarding permission action.
-        if showSystemPrompt && !AXIsProcessTrusted() {
+        // Where asking shows no alert, it is what makes Dictify selectable.
+        if (showSystemPrompt || AccessibilityAccess.isAddedByUser) && !AccessibilityAccess.isGranted {
             requestAccessibilityPermission()
         }
         openFirstWorkingURL([

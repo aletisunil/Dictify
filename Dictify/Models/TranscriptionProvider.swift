@@ -85,3 +85,30 @@ enum TranscriptionProvider: String, CaseIterable, Codable, Identifiable, Sendabl
         }
     }
 }
+
+// MARK: - Choosing a local model by language
+
+extension TranscriptionProvider {
+    /// The languages Parakeet V3 transcribes.
+    private static let parakeetV3Languages: Set<String> = [
+        "bg", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "hr", "hu", "it",
+        "lt", "lv", "mt", "nl", "pl", "pt", "ro", "ru", "sk", "sl", "sv", "uk",
+    ]
+
+    /// Whether a local model covers the first of the Mac's preferred languages
+    /// (`Locale.preferredLanguages`), the one the user most likely speaks.
+    static func localModelsSupport(languages: [String]) -> Bool {
+        languages.first.map { parakeetV3Languages.contains(code(of: $0)) } ?? true
+    }
+
+    /// The local model for the Mac's preferred languages: V2, the better one
+    /// for English, unless V3 covers another language in the list.
+    static func local(forLanguages languages: [String]) -> TranscriptionProvider {
+        let codes = Set(languages.map(code(of:)))
+        return codes.subtracting(["en"]).isDisjoint(with: parakeetV3Languages) ? .parakeetTDTV2 : .parakeetTDTV3
+    }
+
+    private static func code(of language: String) -> String {
+        Locale.Language(identifier: language).languageCode?.identifier ?? language
+    }
+}

@@ -10,9 +10,16 @@ final class SpeechModelManager: ObservableObject {
     enum ModelState: Equatable {
         case notDownloaded
         case downloading(fraction: Double, detail: String)
+
+        /// `detail` of the second half, when everything is downloaded and
+        /// CoreML compiles it.
+        static let optimizingDetail = "Optimizing for this Mac"
+
         case installed
         /// Files are being deleted, after a cancel or a removal.
         case removing
+        /// The download or the load failed. Downloading again fetches what is
+        /// missing and loads the model.
         case failed(String)
     }
 
@@ -150,7 +157,7 @@ final class SpeechModelManager: ObservableObject {
             // lists files, so it jumps (7 of 23, then 8 of 22).
             detail = "Downloading"
         case .compiling:
-            detail = "Optimizing for this Mac"
+            detail = ModelState.optimizingDetail
         }
         states[model] = .downloading(fraction: progress.fractionCompleted, detail: detail)
         diskUsage[model] = engine.diskUsage(of: model)
@@ -185,6 +192,11 @@ final class SpeechModelManager: ObservableObject {
                     Log.pipeline.notice("Speech model loaded: \(model.rawValue, privacy: .public) in \(seconds, privacy: .public)s")
                 } catch {
                     Log.pipeline.error("Speech model load failed: \(model.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                    // Not when the load was called off, for another model or
+                    // for a removal.
+                    if !Task.isCancelled, self?.state(of: model) == .installed {
+                        self?.states[model] = .failed(error.localizedDescription)
+                    }
                 }
                 self?.loading.remove(model)
             }

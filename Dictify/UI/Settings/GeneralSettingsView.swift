@@ -1,5 +1,4 @@
 import SwiftUI
-import ServiceManagement
 import AVFoundation
 
 struct GeneralSettingsView: View {
@@ -22,6 +21,9 @@ struct GeneralSettingsView: View {
 
     /// Human-readable name of the current selection, shown on the collapsed menu.
     @State private var selectedDisplayName: String = "System Default"
+    /// Set when the lid is closed and the chosen microphone is the built-in
+    /// one, which is off then: says what Dictify records from instead.
+    @State private var lidClosedNote: String?
 
     var body: some View {
         Form {
@@ -107,6 +109,7 @@ struct GeneralSettingsView: View {
                         // the window was last shown — no manual refresh needed.
                         let devices = AudioDeviceManager.inputDevices()
                         let defaultName = AudioDeviceManager.defaultInputDeviceName()
+                        let lidClosed = Lid.isClosed
 
                         deviceMenuItem(
                             title: defaultName.map { "System Default (\($0))" } ?? "System Default",
@@ -115,7 +118,9 @@ struct GeneralSettingsView: View {
                         if !devices.isEmpty { Divider() }
 
                         ForEach(devices) { device in
-                            deviceMenuItem(title: device.name, uid: device.uid)
+                            deviceMenuItem(
+                                title: lidClosed && device.isBuiltIn ? "\(device.name) (off, lid closed)" : device.name,
+                                uid: device.uid)
                         }
                     } label: {
                         Text(selectedDisplayName)
@@ -125,6 +130,11 @@ struct GeneralSettingsView: View {
                 Text("Choose which microphone Dictify records from. \"System Default\" follows your macOS sound input setting.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if let lidClosedNote {
+                    Label(lidClosedNote, systemImage: "laptopcomputer")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             .creamFormRow()
 
@@ -153,7 +163,7 @@ struct GeneralSettingsView: View {
             Section("System") {
                 Toggle("Launch at Login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, newValue in
-                        setLaunchAtLogin(newValue)
+                        LoginItem.set(newValue)
                     }
 
                 Toggle("Sound Effects", isOn: $soundEffectsEnabled)
@@ -199,7 +209,7 @@ struct GeneralSettingsView: View {
                 }
 
                 HStack {
-                    Label("Accessibility", systemImage: "accessibility")
+                    Label(AccessibilityAccess.pageName, systemImage: "accessibility")
                     Spacer()
                     permissionBadge(granted: permissionManager.accessibilityGranted)
                 }
@@ -208,7 +218,7 @@ struct GeneralSettingsView: View {
                     Button("Open Microphone Settings") {
                         Task { await permissionManager.promptOrOpenMicrophoneSettings() }
                     }
-                    Button("Open Accessibility Settings") {
+                    Button("Open \(AccessibilityAccess.pageName) Settings") {
                         permissionManager.openAccessibilitySettings()
                     }
                     Spacer()
@@ -240,6 +250,12 @@ struct GeneralSettingsView: View {
         }
         .onChange(of: selectedInputDeviceUID) { _, _ in
             refreshSelectedDisplayName()
+        }
+        // The lid or the connected microphones may have changed while the
+        // window was in the background. A microphone that is gone now may be
+        // back in a moment, so the choice stays.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshSelectedDisplayName(resetsMissingDevice: false)
         }
         .onDisappear { stopRecordingShortcut() }
     }
@@ -315,18 +331,6 @@ struct GeneralSettingsView: View {
         }
     }
 
-    private func setLaunchAtLogin(_ enabled: Bool) {
-        if #available(macOS 13.0, *) {
-            do {
-                if enabled {
-                    try SMAppService.mainApp.register()
-                } else {
-                    try SMAppService.mainApp.unregister()
-                }
-            } catch {}
-        }
-    }
-
     @ViewBuilder
     private func deviceMenuItem(title: String, uid: String) -> some View {
         Button {
@@ -344,21 +348,32 @@ struct GeneralSettingsView: View {
     /// A selection whose device is gone (mic unplugged) is reset to System
     /// Default rather than shown as unavailable — capture already routes to the
     /// default in that case, so the setting simply follows reality.
-    private func refreshSelectedDisplayName() {
+    private func refreshSelectedDisplayName(resetsMissingDevice: Bool = true) {
+        defer { refreshLidClosedNote() }
         if !selectedInputDeviceUID.isEmpty {
             if let device = AudioDeviceManager.inputDevices().first(where: { $0.uid == selectedInputDeviceUID }) {
                 selectedDisplayName = device.name
                 return
             }
-            selectedInputDeviceUID = ""
+            if resetsMissingDevice { selectedInputDeviceUID = "" }
         }
         let name = AudioDeviceManager.defaultInputDeviceName()
         selectedDisplayName = name.map { "System Default (\($0))" } ?? "System Default"
     }
 
+    private func refreshLidClosedNote() {
+        switch AudioDeviceManager.resolveInput(preferredUID: selectedInputDeviceUID) {
+        case .device(let device, replacesClosedBuiltIn: true):
+            lidClosedNote = "The MacBook microphone is off while the lid is closed. Dictify records from \(device.name) instead."
+        case .builtInOffLidClosed:
+            lidClosedNote = "The MacBook microphone is off while the lid is closed. Connect a microphone to dictate."
+        default:
+            lidClosedNote = nil
+        }
+    }
+
     private func syncLaunchAtLoginState() {
-        guard #available(macOS 13.0, *) else { return }
-        launchAtLogin = SMAppService.mainApp.status == .enabled
+        launchAtLogin = LoginItem.isEnabled
     }
 
     private var appVersion: String {

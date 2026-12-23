@@ -29,6 +29,18 @@ enum PipelineState: Equatable {
     }
 }
 
+/// Whether a dictation started now could be transcribed, and if not, what is
+/// missing.
+enum DictationReadiness: Equatable {
+    case ready
+    /// The cloud model is chosen and there is no Groq key.
+    case needsAPIKey
+    /// A local model is chosen and is still on its way.
+    case modelDownloading
+    /// A local model is chosen and is not on this Mac.
+    case modelMissing
+}
+
 @MainActor
 final class AppState: ObservableObject {
     @Published var pipelineState: PipelineState = .idle {
@@ -40,7 +52,10 @@ final class AppState: ObservableObject {
     }
     @Published var audioLevels: [Float] = Array(repeating: 0, count: 15)
     @Published var recordingElapsed: TimeInterval = 0
-    @Published private(set) var hasAPIKeyConfigured = false
+    @Published private(set) var hasAPIKeyConfigured = false {
+        didSet { refreshReadiness() }
+    }
+    @Published private(set) var readiness: DictationReadiness = .needsAPIKey
     /// True when the app has been onboarded but a required permission is missing
     /// (e.g. macOS revoked Accessibility). Drives the in-popover re-grant banner.
     @Published var permissionReGrantNeeded = false
@@ -93,8 +108,19 @@ final class AppState: ObservableObject {
 
     /// Set once at launch. Not forwarded through `objectWillChange`: download
     /// progress would re-render every view that observes AppState. The pages
-    /// that show them observe them directly.
-    var speechModels: SpeechModelManager?
+    /// that show them observe them directly. Only what changes `readiness`
+    /// gets through.
+    var speechModels: SpeechModelManager? {
+        didSet {
+            speechModelsCancellable = speechModels?.objectWillChange
+                .map { _ in }
+                .merge(with: NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).map { _ in })
+                .receive(on: RunLoop.main)
+                .sink { [weak self] in MainActor.assumeIsolated { self?.refreshReadiness() } }
+            refreshReadiness()
+        }
+    }
+    private var speechModelsCancellable: AnyCancellable?
     var trainingDataStore: TrainingDataStore?
 
     var keychainManager: KeychainManager? {
@@ -111,6 +137,20 @@ final class AppState: ObservableObject {
 
     func refreshAPIKeyStatusFromStoredHint() {
         hasAPIKeyConfigured = keychainManager?.hasStoredAPIKeyHint == true
+    }
+
+    private func refreshReadiness() {
+        let now: DictationReadiness
+        if let model = settings.transcriptionProvider.parakeetModel {
+            switch speechModels?.state(of: model) {
+            case .installed: now = .ready
+            case .downloading: now = .modelDownloading
+            default: now = .modelMissing
+            }
+        } else {
+            now = hasAPIKeyConfigured ? .ready : .needsAPIKey
+        }
+        if now != readiness { readiness = now }
     }
 
     func playSound(_ name: String) {

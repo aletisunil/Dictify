@@ -23,8 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var stickEnabledApplied: Bool?
     private var pipeline: TranscriptionPipeline?
     private var permissionManager: PermissionManager?
-    private var onboardingWindow: NSWindow?
-    private var isCompletingOnboarding = false
+    private var onboardingWindow: OnboardingWindow?
+    private var onboardingFlow: OnboardingFlow?
     private var mainWindow: NSWindow?
     private var menuBarManager: MenuBarManager?
     private var mediaController: MediaPlaybackController?
@@ -106,12 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menuBarManager = MenuBarManager(
             onOpen: { [weak self] in
-                guard let self else { return }
-                if self.hasOnboardedDurably() {
-                    self.showMainWindow()
-                } else {
-                    self.showOnboarding()
-                }
+                self?.openDictify()
             },
             checkForUpdatesItem: updaterManager.makeCheckForUpdatesMenuItem(),
             onQuit: {
@@ -130,7 +125,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Task { await self?.pipeline?.stopRecording() }
             },
             onRecordingCancel: { [weak self] in
-                Task { await self?.pipeline?.cancelRecording() }
+                Task {
+                    await self?.pipeline?.cancelRecording()
+                    self?.onboardingFlow?.triggerWasTapped()
+                }
             }
         )
 
@@ -212,14 +210,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// True if onboarding has finished. The stored flag is a plain UserDefaults
     /// bool, and a write can be lost if cfprefsd doesn't flush before a system
     /// shutdown — which made onboarding replay after a restart. Fall back to
-    /// durable proof: a Groq API key in the Keychain is saved during onboarding
-    /// and survives reboots. When the fallback fires, repair the flag so later
-    /// launches trust it directly.
+    /// durable proof: a Groq API key in the Keychain or a downloaded speech
+    /// model, both of which survive reboots. When the fallback fires, repair
+    /// the flag so later launches trust it directly.
+    ///
+    /// Onboarding saves the key and starts the download early on, so neither
+    /// proves anything while it is still on a page before the first dictation.
     @MainActor
     private func hasOnboardedDurably() -> Bool {
         if appState.settings.hasCompletedOnboarding { return true }
-        if appState.keychainManager?.hasAPIKey == true {
+        if let step = appState.settings.onboardingStep, step < OnboardingFlow.Step.tryIt.rawValue { return false }
+        let localModel = appState.settings.transcriptionProvider.parakeetModel
+        let hasLocalModel = localModel.map { appState.speechModels?.isInstalled($0) == true } ?? false
+        if hasLocalModel || appState.keychainManager?.hasAPIKey == true {
             appState.settings.hasCompletedOnboarding = true
+            appState.settings.onboardingStep = nil
             return true
         }
         return false
@@ -305,11 +310,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Opens the window that is due: the setup until it is finished, and while
+    /// it is being replayed; Dictify itself after that.
+    @MainActor
+    private func openDictify() {
+        // The stored flag alone: `hasOnboardedDurably` repairs a lost one at
+        // launch, and here would take a setup closed on a late page for done.
+        if onboardingWindow == nil, appState.settings.hasCompletedOnboarding {
+            showMainWindow()
+        } else {
+            showOnboarding()
+        }
+    }
+
+    /// Someone who replays the setup is still set up: closing the window
+    /// halfway goes back to a working Dictify (see `windowWillClose`).
     @MainActor
     func replayOnboarding() {
-        appState.settings.hasCompletedOnboarding = false
-        appState.permissionReGrantNeeded = false
         keyMonitor?.stop()
+        // Or the key would go live as soon as the permission is back, in the
+        // middle of the setup. Closing the setup checks the permissions again.
+        appState.permissionReGrantNeeded = false
         mainWindow?.orderOut(nil)
         activateApp()
         showOnboarding()
@@ -349,13 +370,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return true
         }
         if !flag {
-            Task { @MainActor in
-                if !hasOnboardedDurably() {
-                    showOnboarding()
-                } else {
-                    showMainWindow()
-                }
-            }
+            Task { @MainActor in openDictify() }
         }
         return true
     }
@@ -444,76 +459,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     func showOnboarding() {
-        guard let permissionManager else {
-            Log.ui.error("showOnboarding called before permissionManager was initialized")
+        guard let permissionManager, let speechModels = appState.speechModels else {
+            Log.ui.error("showOnboarding called before launch finished")
             return
         }
 
-        permissionManager.checkAll()
         if let window = onboardingWindow {
+            permissionManager.checkAll()
             bringToFront(window)
             return
         }
 
-        let onboardingView = PermissionOnboardingView(
-            permissionManager: permissionManager,
-            keychainManager: appState.keychainManager,
-            onAPIKeySaved: { [weak self] in
-                self?.appState.refreshAPIKeyStatus()
+        permissionManager.checkAll()
+        let flow = OnboardingFlow(
+            appState: appState,
+            models: speechModels,
+            permissions: permissionManager,
+            setHotkey: { [weak self] isOn in
+                guard !isOn else { self?.startKeyMonitor(); return }
+                self?.keyMonitor?.stop()
+                // The key may still be held, and its release is not seen now.
+                Task { await self?.pipeline?.cancelRecording() }
             },
-            onComplete: { [weak self] in
-                self?.completeOnboarding()
-            }
+            onFinish: { [weak self] in self?.completeOnboarding() }
         )
-
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 680),
-            styleMask: [.titled, .closable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        window.titlebarAppearsTransparent = true
-        // Same cream as the main window — otherwise onboarding renders on the
-        // system near-white and looks like a different app.
-        window.backgroundColor = .appWindowBackground
-        window.isReleasedWhenClosed = false
-        window.isMovableByWindowBackground = true
-        window.level = .normal
-        window.hidesOnDeactivate = false
-        window.center()
-        let hostingView = FirstMouseHostingView(rootView: onboardingView)
-        window.contentView = hostingView
+        let window = OnboardingWindow(contentView: FirstMouseHostingView(rootView: OnboardingView(flow: flow)))
+        window.delegate = self
+        onboardingFlow = flow
         onboardingWindow = window
         bringToFront(window)
     }
 
+    /// Puts the main window behind the setup and melts the setup away.
     @MainActor
     private func completeOnboarding() {
-        guard !isCompletingOnboarding else { return }
-
-        permissionManager?.checkAll()
-        guard permissionManager?.allPermissionsGranted == true else {
-            showOnboarding()
-            return
-        }
-
-        isCompletingOnboarding = true
-        appState.settings.hasCompletedOnboarding = true
+        guard let window = onboardingWindow else { return }
         appState.permissionReGrantNeeded = false
-        let window = onboardingWindow
-        onboardingWindow = nil
-        window?.orderOut(nil)
+        endOnboarding()
 
-        // Close after the SwiftUI button action has unwound. Keeping a local strong
-        // reference avoids AppKit/ARC lifetime surprises during teardown.
-        DispatchQueue.main.async { [weak self, window] in
-            window?.contentView = nil
-            window?.close()
-            self?.isCompletingOnboarding = false
+        let isFirstOpen = mainWindow == nil
+        showMainWindow()
+        // The same frame, so that nothing jumps when the setup uncovers it. Set
+        // after the first layout, which adds the toolbar and its height.
+        if isFirstOpen, let mainWindow {
+            mainWindow.layoutIfNeeded()
+            mainWindow.setFrame(window.frame, display: true)
+        }
+        window.orderFront(nil)
+        window.meltAway { [weak self] in
+            window.orderOut(nil)
+            window.contentView = nil
+            window.close()
             self?.startKeyMonitor()
-            self?.showMainWindow()
             self?.updaterManager?.start()
         }
+    }
+
+    /// Lets go of the setup: its microphone, key monitors and window reference.
+    @MainActor
+    private func endOnboarding() {
+        onboardingFlow?.leave()
+        onboardingFlow = nil
+        onboardingWindow?.delegate = nil
+        onboardingWindow = nil
     }
 
     /// Starts or stops the VoiceStick link to match the Experimental toggle.
@@ -576,5 +584,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Same for a local speech model: load the ones in use now, not on
         // the first dictation.
         appState.speechModels?.prepareForCurrentSettings()
+    }
+}
+
+// MARK: - NSWindowDelegate
+
+extension AppDelegate: NSWindowDelegate {
+    /// The user closed the setup. It continues on the same page next time. If
+    /// it was a replay, Dictify goes back to work.
+    func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? OnboardingWindow, window === onboardingWindow else { return }
+        endOnboarding()
+        if appState.settings.hasCompletedOnboarding { startKeyMonitor() }
     }
 }
