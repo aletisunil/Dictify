@@ -274,8 +274,9 @@ actor TranscriptionPipeline {
                 return
             }
             recordingIsOpen = false
+            let message = (error as? AudioEngineError)?.indicatorMessage ?? "Microphone unavailable"
             await MainActor.run {
-                appState.pipelineState = .error("Microphone unavailable")
+                appState.pipelineState = .error(message)
                 appState.audioLevels = Array(repeating: 0, count: 15)
                 appState.recordingElapsed = 0
                 appState.playSound("Basso")
@@ -396,8 +397,26 @@ actor TranscriptionPipeline {
         // the two look identical from the text alone.
         let (peak, rms) = Self.amplitude(of: pcmData)
         Log.audio.notice("Captured \(pcmData.count, privacy: .public) bytes, \(duration, privacy: .public)s, peak \(peak, privacy: .public), rms \(rms, privacy: .public)")
+        // Digital silence: the source is delivering no signal at all, as a
+        // MacBook microphone does with the lid closed, or a meeting app's
+        // loopback device while no call runs. A live microphone never gets
+        // this low, even in a silent room. Transcribing it would find no text
+        // and end quietly, which looks as if Dictify heard and dropped the
+        // words, so say what happened instead.
+        if peak < Constants.Audio.digitalSilencePeak {
+            Log.audio.error("Capture is digital silence - the \(inputSource, privacy: .public) delivered no signal")
+            targetContext?.cancel()
+            let message = inputSource == "voicestick" ? "No sound from VoiceStick" : "No sound from the mic"
+            await MainActor.run {
+                appState.pipelineState = .error(message)
+                appState.audioLevels = Array(repeating: 0, count: 15)
+                appState.recordingElapsed = 0
+                appState.playSound("Basso")
+            }
+            return
+        }
         if peak < 0.001 {
-            Log.audio.error("Capture is silent - the source produced no signal")
+            Log.audio.error("Capture is near silent - the source produced almost no signal")
         }
 
         let processingStart = ContinuousClock.now
@@ -1106,6 +1125,7 @@ actor TranscriptionPipeline {
     /// quietly back to idle; anything else is shown as an error.
     private func handleTranscriptionFailure(_ error: Error) async {
         if case APIError.emptyTranscription = error {
+            Log.pipeline.notice("Transcription found no words - nothing to insert")
             await returnToIdle()
             return
         }

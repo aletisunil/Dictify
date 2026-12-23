@@ -19,6 +19,10 @@ enum Constants {
         static let sampleRate: Double = 16000
         static let channels: UInt32 = 1
         static let minRecordingDuration: TimeInterval = 0.5
+        /// Peak level below which a capture counts as digital silence: the
+        /// source delivered no signal at all. -100 dBFS, under one step of
+        /// 16-bit audio; a live microphone's own noise is far above it.
+        static let digitalSilencePeak: Float = 0.00001
         /// Hard cap on a single dictation; capture auto-stops and transcribes.
         /// 5 min of 16 kHz 16-bit mono WAV is ~9.6 MB, well under Groq's
         /// 25 MB upload limit.
@@ -39,7 +43,14 @@ enum Constants {
     }
 
     enum Keychain {
-        static let service = "com.dictify.api"
+        static var service: String {
+            #if DEBUG
+            // Lets an E2E run use its own Keychain item and leave the
+            // developer's Groq key alone: -debugKeychainService <name>.
+            if let own = UserDefaults.standard.string(forKey: "debugKeychainService") { return own }
+            #endif
+            return "com.dictify.api"
+        }
         static let apiKeyAccount = "groq-api-key"
         static let hasAPIKeyDefaultsKey = "dictify.hasAPIKey"
     }
@@ -53,6 +64,11 @@ enum Constants {
             // history. The app isn't sandboxed, so both share the same bundle id
             // and would otherwise clobber each other's data.
             #if DEBUG
+            // Lets an E2E run start with no data and no models, as a new user
+            // does: -debugDataDirectory <path>.
+            if let own = UserDefaults.standard.string(forKey: "debugDataDirectory") {
+                return URL(fileURLWithPath: own, isDirectory: true)
+            }
             return appSupport.appendingPathComponent("Dictify-Debug")
             #else
             return appSupport.appendingPathComponent("Dictify")

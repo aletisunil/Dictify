@@ -46,10 +46,15 @@ struct IndicatorView: View {
                     .accessibilityLabel(appState.pipelineState.statusLabel)
                 Spacer(minLength: 0)
             } else {
-                Spacer(minLength: 0)
-                statusIcon
-                contentForState
-                Spacer(minLength: 0)
+                // Grouped and centred, not between Spacers: each Spacer is an
+                // item of the outer HStack and costs 8 pt of its spacing,
+                // which an error message needs (it is one line of ~22
+                // characters).
+                HStack(spacing: 6) {
+                    statusIcon
+                    contentForState
+                }
+                .frame(maxWidth: .infinity)
             }
         }
         .padding(.horizontal, 14)

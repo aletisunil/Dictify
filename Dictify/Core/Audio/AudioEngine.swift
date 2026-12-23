@@ -2,6 +2,7 @@
 import Accelerate
 import AppKit
 import CoreAudio
+import IOKit
 import os
 
 /// A selectable audio input (microphone) device.
@@ -9,6 +10,49 @@ struct AudioInputDevice: Identifiable, Hashable {
     let id: AudioDeviceID
     let uid: String
     let name: String
+    /// `kAudioDeviceTransportType*`: built-in, USB, Bluetooth, virtual, ...
+    let transport: UInt32
+    /// The Mac's own microphone. A headset in the headphone jack has the
+    /// built-in transport too, but it works with the lid closed.
+    let isBuiltIn: Bool
+}
+
+/// The microphone a dictation records from, as `AudioDeviceManager.resolveInput`
+/// decides it.
+enum InputDeviceResolution: Equatable {
+    /// Record from this device. `replacesClosedBuiltIn` is true when the user's
+    /// choice was the built-in microphone, which is off with the lid closed,
+    /// and this device stands in for it.
+    case device(AudioInputDevice, replacesClosedBuiltIn: Bool)
+    /// The lid is closed and the built-in microphone is the only one.
+    case builtInOffLidClosed
+    /// No input device exists at all.
+    case none
+}
+
+/// Whether the MacBook lid is closed (clamshell mode).
+///
+/// With the lid closed the built-in microphone is cut off in hardware: it stays
+/// listed, and often stays the macOS default input, but every sample it
+/// delivers is zero. Macs without a lid have no clamshell state and read open.
+enum Lid {
+    static var isClosed: Bool {
+        #if DEBUG
+        // Lets the E2E harness (scripts/verify-silent-microphone.sh) simulate
+        // clamshell mode, which a script cannot cause. A launch argument:
+        // -debugLidClosed '<true/>'.
+        if let simulated = UserDefaults.standard.object(forKey: "debugLidClosed") as? Bool {
+            return simulated
+        }
+        #endif
+        let rootDomain = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        guard rootDomain != IO_OBJECT_NULL else { return false }
+        defer { IOObjectRelease(rootDomain) }
+        let state = IORegistryEntryCreateCFProperty(
+            rootDomain, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0
+        )?.takeRetainedValue()
+        return (state as? Bool) ?? false
+    }
 }
 
 /// Thin Core Audio wrapper for enumerating input devices and resolving the
@@ -20,16 +64,66 @@ enum AudioDeviceManager {
         allDeviceIDs().compactMap { id in
             guard inputChannelCount(of: id) > 0,
                   let uid = stringProperty(id, selector: kAudioDevicePropertyDeviceUID),
-                  let name = stringProperty(id, selector: kAudioObjectPropertyName)
+                  let name = stringProperty(id, selector: kAudioObjectPropertyName),
+                  // Core Audio's own wrapper around the default device, which
+                  // appears while an app is recording. Not a microphone anyone
+                  // can choose: it is gone with the recording.
+                  !uid.hasPrefix("CADefaultDeviceAggregate")
             else { return nil }
-            return AudioInputDevice(id: id, uid: uid, name: name)
+            let transport = transportType(of: id)
+            return AudioInputDevice(
+                id: id, uid: uid, name: name, transport: transport,
+                isBuiltIn: transport == kAudioDeviceTransportTypeBuiltIn && inputDataSource(of: id) == internalMicrophone
+            )
         }
     }
 
-    /// Resolves a stored UID to the current device ID, or nil if it's gone.
-    static func deviceID(forUID uid: String) -> AudioDeviceID? {
-        guard !uid.isEmpty else { return nil }
-        return inputDevices().first { $0.uid == uid }?.id
+    /// The microphone to record from for the stored choice (`preferredUID`,
+    /// empty for System Default): the chosen device while it is connected,
+    /// otherwise the macOS default input.
+    ///
+    /// With the lid closed the built-in microphone delivers only silence, so it
+    /// is never used then. Another real microphone stands in for it: the macOS
+    /// default when that is not the built-in one, else the first wired,
+    /// Bluetooth or display microphone (a dock's, a headset's).
+    ///
+    /// Some devices never stand in. Virtual and aggregate devices are software
+    /// that usually has no sound of its own (a meeting app's loopback). An
+    /// iPhone (Continuity) microphone takes 3-5 s to come up, so the start of
+    /// the dictation would be lost, and the phone may be in a pocket. Each can
+    /// still be chosen by name.
+    static func resolveInput(preferredUID: String, lidClosed: Bool = Lid.isClosed) -> InputDeviceResolution {
+        let devices = inputDevices()
+        let defaultID = defaultInputDeviceID()
+        let asked = devices.first { !preferredUID.isEmpty && $0.uid == preferredUID }
+            ?? devices.first { $0.id == defaultID }
+        guard let asked else { return .none }
+        guard lidClosed, asked.isBuiltIn else {
+            return .device(asked, replacesClosedBuiltIn: false)
+        }
+        // The chosen device is gone or is the closed built-in microphone; the
+        // default input is the first stand-in, if it is a usable one.
+        if let systemDefault = devices.first(where: { $0.id == defaultID }), canStandIn(systemDefault) {
+            return .device(systemDefault, replacesClosedBuiltIn: true)
+        }
+        if let standIn = devices.first(where: canStandIn) {
+            return .device(standIn, replacesClosedBuiltIn: true)
+        }
+        return .builtInOffLidClosed
+    }
+
+    private static func canStandIn(_ device: AudioInputDevice) -> Bool {
+        guard !device.isBuiltIn else { return false }
+        switch device.transport {
+        case kAudioDeviceTransportTypeVirtual,
+             kAudioDeviceTransportTypeAggregate,
+             kAudioDeviceTransportTypeAutoAggregate,
+             kAudioDeviceTransportTypeContinuityCaptureWired,
+             kAudioDeviceTransportTypeContinuityCaptureWireless:
+            return false
+        default:
+            return true
+        }
     }
 
     /// Device macOS currently uses as the default input — i.e. what
@@ -74,6 +168,36 @@ enum AudioDeviceManager {
             AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &dataSize, &ids
         ) == noErr else { return [] }
         return ids
+    }
+
+    private static func transportType(of device: AudioDeviceID) -> UInt32 {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyTransportType,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var transport: UInt32 = 0
+        var dataSize = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &dataSize, &transport) == noErr else {
+            return kAudioDeviceTransportTypeUnknown
+        }
+        return transport
+    }
+
+    /// 'imic', the data source of the Mac's own microphone. The headphone jack
+    /// has another one.
+    private static let internalMicrophone: UInt32 = 0x696D_6963
+
+    private static func inputDataSource(of device: AudioDeviceID) -> UInt32? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDataSource,
+            mScope: kAudioObjectPropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var source: UInt32 = 0
+        var dataSize = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &dataSize, &source) == noErr else { return nil }
+        return source
     }
 
     private static func inputChannelCount(of device: AudioDeviceID) -> Int {
@@ -181,6 +305,14 @@ final class AudioEngine: @unchecked Sendable {
     /// against a runaway tap callback if the timer is delayed or leaks.
     private static let maxBufferBytes: Int = 50 * 1024 * 1024
 
+    /// False for a level meter: the audio is measured and dropped, so it can
+    /// run for as long as its page is open.
+    private let keepsAudio: Bool
+
+    init(keepsAudio: Bool = true) {
+        self.keepsAudio = keepsAudio
+    }
+
     var isRecording: Bool {
         let tapped = stateQueue.sync { tapInstalled }
         return tapped && engine.isRunning
@@ -230,9 +362,11 @@ final class AudioEngine: @unchecked Sendable {
 
         stateQueue.sync {
             audioBuffer = Data()
-            audioBuffer.reserveCapacity(
-                Int(targetSampleRate * Double(Constants.Audio.maxRecordingDuration)) * MemoryLayout<Float>.size
-            )
+            if keepsAudio {
+                audioBuffer.reserveCapacity(
+                    Int(targetSampleRate * Double(Constants.Audio.maxRecordingDuration)) * MemoryLayout<Float>.size
+                )
+            }
             // Set on the first delivered tap buffer (`handleTap`), not here:
             // engine start can spend 0.2–1.5s settling a Bluetooth route, and
             // counting that as recording time inflates duration, deflates WPM,
@@ -300,19 +434,20 @@ final class AudioEngine: @unchecked Sendable {
         // Snapshot at entry: a stopCapture/tearDown during an await bumps this,
         // and we must not bring the engine back up underneath it.
         let generation = stateQueue.sync { captureGeneration }
-        // Resolve the selected mic once — `deviceID(forUID:)` enumerates every
-        // CoreAudio device. Re-resolved only when the engine is replaced, since
-        // a device can (dis)appear across the longer backoffs.
+        // Resolve the selected mic once — resolving enumerates every CoreAudio
+        // device. Re-resolved only when the engine is replaced, since a device
+        // can (dis)appear across the longer backoffs.
         //
         // Fall back to the *explicit* system-default device when the UID is
-        // empty or no longer resolves (mic unplugged). `stopCapture` parks the
+        // empty or no longer resolves (mic unplugged), and never bind the
+        // built-in mic with the lid closed (see `AudioDeviceManager.resolveInput`). `stopCapture` parks the
         // AUHAL on kAudioObjectUnknown to release Bluetooth routes; without an
         // explicit rebind here the reused engine starts with no device and a
         // stale client format, and graph init fails -10868 on every attempt
         // until the instance is replaced — a guaranteed ~750ms of lost speech
         // per dictation. Binding the default (plus the format reconcile in
         // `applyPreferredInputDevice`) restores the known-good start path.
-        var preferredDevice = Self.resolveInputDevice(preferredUID: preferredDeviceUID)
+        var preferredDevice = try Self.resolveInputDevice(preferredUID: preferredDeviceUID)
 
         for attempt in 1...maxAttempts {
             guard stateQueue.sync(execute: { captureGeneration }) == generation else {
@@ -322,7 +457,7 @@ final class AudioEngine: @unchecked Sendable {
             // settle); from attempt 3 assume the inputNode is stale and rebuild.
             if attempt >= 3 {
                 engine = AVAudioEngine()
-                preferredDevice = Self.resolveInputDevice(preferredUID: preferredDeviceUID)
+                preferredDevice = try Self.resolveInputDevice(preferredUID: preferredDeviceUID)
                 Log.audio.notice("Replaced AVAudioEngine instance for attempt \(attempt, privacy: .public)/\(maxAttempts, privacy: .public)")
             }
             let inputNode = engine.inputNode
@@ -370,14 +505,24 @@ final class AudioEngine: @unchecked Sendable {
         throw lastError ?? AudioEngineError.inputUnavailable
     }
 
-    /// The device to bind for this capture: the user's selected mic when its
-    /// UID still resolves, otherwise the current system default. Returns nil
-    /// only when no input device exists at all.
-    private static func resolveInputDevice(preferredUID: String) -> AudioDeviceID? {
-        if let selected = AudioDeviceManager.deviceID(forUID: preferredUID) {
-            return selected
+    /// The device to bind for this capture (see `AudioDeviceManager.resolveInput`).
+    /// Returns nil only when no input device exists at all, and throws when
+    /// the only microphone is the built-in one with the lid closed: recording
+    /// from it would capture nothing but silence.
+    private static func resolveInputDevice(preferredUID: String) throws -> AudioDeviceID? {
+        let asked = preferredUID.isEmpty ? "System Default" : preferredUID
+        switch AudioDeviceManager.resolveInput(preferredUID: preferredUID) {
+        case .device(let device, let replacesClosedBuiltIn):
+            let why = replacesClosedBuiltIn ? ", standing in for the built-in microphone, off with the lid closed" : ""
+            Log.audio.notice("Input device: \(device.name, privacy: .public) (\(device.uid, privacy: .public)) for \(asked, privacy: .public)\(why, privacy: .public)")
+            return device.id
+        case .builtInOffLidClosed:
+            Log.audio.error("No input device: the built-in microphone is off with the lid closed and no other microphone is connected")
+            throw AudioEngineError.builtInMicrophoneOffLidClosed
+        case .none:
+            Log.audio.error("No input device is connected")
+            return nil
         }
-        return AudioDeviceManager.defaultInputDeviceID()
     }
 
     private func handleTap(
@@ -464,6 +609,7 @@ final class AudioEngine: @unchecked Sendable {
 
         var didOverflow = false
         stateQueue.sync {
+            guard keepsAudio else { return }
             let projected = audioBuffer.count + byteCount
             if projected > AudioEngine.maxBufferBytes {
                 overflowed = true
@@ -831,6 +977,9 @@ enum AudioEngineError: Error, LocalizedError {
     /// Capture was stopped (quick release / teardown) while the engine start
     /// was still settling a route change — not a user-visible failure.
     case startAborted
+    /// The lid is closed and the built-in microphone, cut off in hardware, is
+    /// the only one connected.
+    case builtInMicrophoneOffLidClosed
 
     var errorDescription: String? {
         switch self {
@@ -839,6 +988,16 @@ enum AudioEngineError: Error, LocalizedError {
         case .converterCreationFailed: return "Failed to create audio converter"
         case .inputUnavailable: return "Microphone input is unavailable"
         case .startAborted: return "Capture start aborted by stop"
+        case .builtInMicrophoneOffLidClosed: return "The built-in microphone is off while the lid is closed"
+        }
+    }
+
+    /// What the floating indicator shows when capture cannot start. It has
+    /// room for about 22 characters.
+    var indicatorMessage: String {
+        switch self {
+        case .builtInMicrophoneOffLidClosed: return "Lid closed: mic is off"
+        default: return "Microphone unavailable"
         }
     }
 }
