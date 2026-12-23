@@ -107,11 +107,6 @@ struct APISettingsView: View {
                         .font(.system(.body, design: .monospaced))
                         .foregroundStyle(.secondary)
                 }
-                if transcriptionProvider.isLocal {
-                    Text("Runs on this Mac, so transcription does not use this key. Change the model on the Transcription page.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
 
                 LabeledContent("Refinement") {
                     Text(currentGPTOssModel)

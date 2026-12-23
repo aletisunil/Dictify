@@ -169,8 +169,6 @@ final class KeyMonitor {
             return "Command is used by most system and app shortcuts — may cause conflicts."
         case "shift":
             return "Shift is used for capitalization — may interfere with typing."
-        case middleMouseKey:
-            return "Middle click is consumed by some apps (e.g. browser tab actions, pasting in terminals) — it may not reach Dictify there."
         default:
             return nil
         }

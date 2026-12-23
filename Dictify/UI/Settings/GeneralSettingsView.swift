@@ -76,12 +76,6 @@ struct GeneralSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                if middleMouseEnabled, let warning = shortcutWarning(for: KeyMonitor.middleMouseKey) {
-                    Label(warning, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
                 HStack {
                     Text("Tap/Hold Threshold")
                     Spacer()
@@ -143,9 +137,6 @@ struct GeneralSettingsView: View {
                         AppDelegate.shared?.applyAppearance(newValue)
                     }
                 }
-                Text("\"System\" follows your macOS setting. Light mode uses Dictify's cream palette; dark mode keeps system colors.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
             .creamFormRow()
 
@@ -158,9 +149,6 @@ struct GeneralSettingsView: View {
                 Toggle("Sound Effects", isOn: $soundEffectsEnabled)
 
                 Toggle("Pause Media While Dictating", isOn: $pauseMediaDuringDictation)
-                Text("Pauses currently-playing audio/video when you start dictating and resumes it after.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
 
                 Toggle("Show Elapsed Time", isOn: $showElapsedTime)
 
@@ -168,9 +156,6 @@ struct GeneralSettingsView: View {
                     .onChange(of: showInDock) { _, newValue in
                         AppDelegate.shared?.applyDockVisibility(showInDock: newValue)
                     }
-                Text("When off, Dictify keeps running in the menu bar but its Dock icon is hidden.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
             .creamFormRow()
 
@@ -180,9 +165,6 @@ struct GeneralSettingsView: View {
                     .onChange(of: experimentalFeaturesEnabled) { _, _ in
                         appState.speechModels?.prepareForCurrentSettings()
                     }
-                Text("Adds the Experimental and Training Data pages to the sidebar. When off, training mode and the ESP32 device stop. Your recordings and settings are kept.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
             .creamFormRow()
 

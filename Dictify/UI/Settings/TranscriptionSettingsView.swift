@@ -77,20 +77,14 @@ struct TranscriptionSettingsView: View {
                 Text("Refinement Model")
                 Spacer()
                 Picker("", selection: $refinementSpeedMode) {
-                    Text("GPT-OSS 120B (Quality)").tag("quality")
                     Text("GPT-OSS 20B (Fast)").tag("fast")
+                    Text("GPT-OSS 120B (Quality)").tag("quality")
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
                 .fixedSize()
             }
             .disabled(!refinementEnabled)
-
-            Text(refinementSpeedMode == "fast"
-                 ? "GPT-OSS 20B — quicker, lighter cleanup."
-                 : "GPT-OSS 120B — best cleanup, a bit slower.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
 
             Toggle("Match tone to the app", isOn: $appAwareToneEnabled)
                 .disabled(!refinementEnabled)
