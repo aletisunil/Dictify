@@ -21,9 +21,6 @@ struct GeneralSettingsView: View {
 
     /// Human-readable name of the current selection, shown on the collapsed menu.
     @State private var selectedDisplayName: String = "System Default"
-    /// Set when the lid is closed and the chosen microphone is the built-in
-    /// one, which is off then: says what Dictify records from instead.
-    @State private var lidClosedNote: String?
 
     var body: some View {
         Form {
@@ -109,7 +106,6 @@ struct GeneralSettingsView: View {
                         // the window was last shown — no manual refresh needed.
                         let devices = AudioDeviceManager.inputDevices()
                         let defaultName = AudioDeviceManager.defaultInputDeviceName()
-                        let lidClosed = Lid.isClosed
 
                         deviceMenuItem(
                             title: defaultName.map { "System Default (\($0))" } ?? "System Default",
@@ -118,9 +114,7 @@ struct GeneralSettingsView: View {
                         if !devices.isEmpty { Divider() }
 
                         ForEach(devices) { device in
-                            deviceMenuItem(
-                                title: lidClosed && device.isBuiltIn ? "\(device.name) (off, lid closed)" : device.name,
-                                uid: device.uid)
+                            deviceMenuItem(title: device.name, uid: device.uid)
                         }
                     } label: {
                         Text(selectedDisplayName)
@@ -130,11 +124,6 @@ struct GeneralSettingsView: View {
                 Text("Choose which microphone Dictify records from. \"System Default\" follows your macOS sound input setting.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                if let lidClosedNote {
-                    Label(lidClosedNote, systemImage: "laptopcomputer")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
             }
             .creamFormRow()
 
@@ -349,7 +338,6 @@ struct GeneralSettingsView: View {
     /// Default rather than shown as unavailable — capture already routes to the
     /// default in that case, so the setting simply follows reality.
     private func refreshSelectedDisplayName(resetsMissingDevice: Bool = true) {
-        defer { refreshLidClosedNote() }
         if !selectedInputDeviceUID.isEmpty {
             if let device = AudioDeviceManager.inputDevices().first(where: { $0.uid == selectedInputDeviceUID }) {
                 selectedDisplayName = device.name
@@ -359,17 +347,6 @@ struct GeneralSettingsView: View {
         }
         let name = AudioDeviceManager.defaultInputDeviceName()
         selectedDisplayName = name.map { "System Default (\($0))" } ?? "System Default"
-    }
-
-    private func refreshLidClosedNote() {
-        switch AudioDeviceManager.resolveInput(preferredUID: selectedInputDeviceUID) {
-        case .device(let device, replacesClosedBuiltIn: true):
-            lidClosedNote = "The MacBook microphone is off while the lid is closed. Dictify records from \(device.name) instead."
-        case .builtInOffLidClosed:
-            lidClosedNote = "The MacBook microphone is off while the lid is closed. Connect a microphone to dictate."
-        default:
-            lidClosedNote = nil
-        }
     }
 
     private func syncLaunchAtLoginState() {

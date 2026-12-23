@@ -299,7 +299,12 @@ actor TranscriptionPipeline {
             }
             return
         }
+        await finishRecording()
+    }
 
+    /// Collects the audio of the capture that ends now and sends it on to
+    /// transcription.
+    private func finishRecording() async {
         cancelMaxDurationStop()
         await stopElapsedTimer()
 
@@ -751,6 +756,12 @@ actor TranscriptionPipeline {
         startGeneration &+= 1
         recordingIsOpen = false
         Log.pipeline.notice("Audio capture interrupted: \(String(describing: reason), privacy: .public)")
+        // The words spoken before the microphone went off are as good as any
+        // others: end the dictation there, as if the key had been let go.
+        if reason == .microphoneOff, activeSource.recordingDuration >= Constants.Audio.minRecordingDuration {
+            await finishRecording()
+            return
+        }
         cancelMaxDurationStop()
         dropTargetContext()
         activeSource.stopCapture()

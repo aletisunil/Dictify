@@ -110,7 +110,7 @@ struct OnboardingColumn: View {
                 OnboardingMicrophonePicker(selection: flow.microphoneUID) { flow.chooseMicrophone($0) }
                 switch meter.problem {
                 case .lidClosed:
-                    warning("The MacBook microphone is off while the lid is closed. Open it, or connect another microphone.")
+                    warning("The MacBook microphone is off while the lid is closed. Open it, or choose another microphone.")
                 case .unavailable:
                     warning("This microphone does not respond. Choose another one, or connect it again.")
                 case nil:
