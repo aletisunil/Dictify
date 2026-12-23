@@ -110,7 +110,7 @@ launch() {  # $1 provider, $2 training mode on (1/0)
     pkill -f "MacOS/Dictify Debug" >/dev/null 2>&1; sleep 1
     defaults write $DOMAIN transcriptionProvider -string "$1"
     defaults write $DOMAIN trainingDataCollectionEnabled -bool "$([ "$2" = 1 ] && echo YES || echo NO)"
-    "$PWD/$APP/Contents/MacOS/Dictify Debug" -stickEnabled NO >"$WORK/app.out" 2>&1 &
+    "$PWD/$APP/Contents/MacOS/Dictify Debug" -stickEnabled NO -experimentalFeaturesEnabled '<true/>' >"$WORK/app.out" 2>&1 &
     APP_PID=$!
     APP_STARTED_AT=$(date +%s)
     sleep 7

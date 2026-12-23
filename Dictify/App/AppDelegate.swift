@@ -41,12 +41,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
-        // The policy has to be applied before AppKit finishes launching. The
-        // bundle has no LSUIElement, so the app starts as `.regular`: by
-        // didFinishLaunching it has already shown a Dock icon and taken focus
-        // from whatever was frontmost, which is what surfaced the app on a
-        // restart even with "Show App in Dock" off.
+        // Info.plist declares a menu bar app (LSUIElement), so there is no Dock
+        // icon until this asks for one. It has to be that way round: opening
+        // the running app from Finder or Spotlight makes macOS restore the
+        // declared type, which for a regular app brought the Dock icon back,
+        // for good, with "Show App in Dock" off. Applied before AppKit finishes
+        // launching, so that the icon is there from the start when it is on.
         applyDockVisibility(showInDock: appState.settings.showInDock, activate: false)
+        appState.settings.keepExperimentalFeaturesInUse()
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -332,7 +334,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         // Closing the main window must not quit — the global hotkey and
-        // pipeline keep running in the background. The dock icon stays present.
+        // pipeline keep running in the background.
         false
     }
 

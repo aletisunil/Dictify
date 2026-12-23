@@ -19,13 +19,33 @@ final class DictifySettings {
         set { defaults.set(newValue, forKey: "refinementEnabled") }
     }
 
+    /// Shows the Experimental and Training Data pages, and lets the features
+    /// on them run. Off, `stickEnabled` and `trainingDataCollectionEnabled`
+    /// read as off whatever their own toggles say: a feature must not keep
+    /// running with its controls out of sight. Their stored values are kept
+    /// for when this is turned on again.
+    var experimentalFeaturesEnabled: Bool {
+        get { defaults.object(forKey: Keys.experimentalFeaturesEnabled) as? Bool ?? false }
+        set { defaults.set(newValue, forKey: Keys.experimentalFeaturesEnabled) }
+    }
+
+    /// The features are older than the switch above. Someone who already uses
+    /// one gets the switch turned on, so an update does not stop it. Does
+    /// nothing once the switch has a value.
+    func keepExperimentalFeaturesInUse() {
+        guard defaults.object(forKey: Keys.experimentalFeaturesEnabled) == nil else { return }
+        let inUse = [Keys.stickEnabled, Keys.trainingDataCollectionEnabled]
+            .contains { defaults.object(forKey: $0) as? Bool == true }
+        if inUse { experimentalFeaturesEnabled = true }
+    }
+
     /// Experimental: use a paired VoiceStick (ESP32) as a trigger and microphone.
     var stickEnabled: Bool {
         // Off by default: the feature is Experimental, and enabling it asks
         // for Bluetooth permission. A user with no VoiceStick should never
         // see that prompt, so turning it on is a deliberate act.
-        get { defaults.object(forKey: "stickEnabled") as? Bool ?? false }
-        set { defaults.set(newValue, forKey: "stickEnabled") }
+        get { experimentalFeaturesEnabled && defaults.object(forKey: Keys.stickEnabled) as? Bool ?? false }
+        set { defaults.set(newValue, forKey: Keys.stickEnabled) }
     }
 
     var launchAtLogin: Bool {
@@ -107,13 +127,15 @@ final class DictifySettings {
     /// Mac. Off by default: it stores your voice, so turning it on is a
     /// deliberate act.
     var trainingDataCollectionEnabled: Bool {
-        get { defaults.object(forKey: Keys.trainingDataCollectionEnabled) as? Bool ?? false }
+        get { experimentalFeaturesEnabled && defaults.object(forKey: Keys.trainingDataCollectionEnabled) as? Bool ?? false }
         set { defaults.set(newValue, forKey: Keys.trainingDataCollectionEnabled) }
     }
 
     /// UserDefaults keys shared with the views' `@AppStorage` bindings.
     enum Keys {
         static let transcriptionProvider = "transcriptionProvider"
+        static let experimentalFeaturesEnabled = "experimentalFeaturesEnabled"
+        static let stickEnabled = "stickEnabled"
         static let trainingDataCollectionEnabled = "trainingDataCollectionEnabled"
     }
 

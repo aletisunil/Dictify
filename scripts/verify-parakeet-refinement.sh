@@ -106,7 +106,7 @@ launch() {
     defaults write $DOMAIN transcriptionProvider -string parakeet-tdt-0.6b-v2
     defaults write $DOMAIN trainingDataCollectionEnabled -bool YES
     defaults write $DOMAIN refinementEnabled -bool YES
-    "$PWD/$APP/Contents/MacOS/Dictify Debug" -stickEnabled NO >"$WORK/app.out" 2>&1 &
+    "$PWD/$APP/Contents/MacOS/Dictify Debug" -stickEnabled NO -experimentalFeaturesEnabled '<true/>' >"$WORK/app.out" 2>&1 &
     APP_PID=$!; disown "$APP_PID"
     APP_STARTED_AT=$(date +%s)
     sleep 7

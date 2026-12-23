@@ -16,6 +16,7 @@ struct GeneralSettingsView: View {
     @AppStorage("showElapsedTime") private var showElapsedTime: Bool = true
     @AppStorage("tapHoldThreshold") private var tapHoldThreshold: Double = 0.2
     @AppStorage("showInDock") private var showInDock: Bool = true
+    @AppStorage(DictifySettings.Keys.experimentalFeaturesEnabled) private var experimentalFeaturesEnabled: Bool = false
     @AppStorage("selectedInputDeviceUID") private var selectedInputDeviceUID: String = ""
     @AppStorage(Constants.UI.appearancePreferenceKey) private var appearancePreference: String = AppearancePreference.system.rawValue
 
@@ -169,6 +170,18 @@ struct GeneralSettingsView: View {
                         AppDelegate.shared?.applyDockVisibility(showInDock: newValue)
                     }
                 Text("When off, Dictify keeps running in the menu bar but its Dock icon is hidden.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .creamFormRow()
+
+            Section("Experimental") {
+                Toggle("Enable Experimental Features", isOn: $experimentalFeaturesEnabled)
+                    // Training mode loads every downloaded local model.
+                    .onChange(of: experimentalFeaturesEnabled) { _, _ in
+                        appState.speechModels?.prepareForCurrentSettings()
+                    }
+                Text("Adds the Experimental and Training Data pages to the sidebar. When off, training mode and the ESP32 device stop. Your recordings and settings are kept.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

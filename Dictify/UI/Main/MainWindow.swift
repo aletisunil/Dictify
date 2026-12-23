@@ -53,6 +53,7 @@ enum MainTab: Hashable, Identifiable {
 struct MainWindowView: View {
     @EnvironmentObject var appState: AppState
     @State var selection: MainTab = .home
+    @AppStorage(DictifySettings.Keys.experimentalFeaturesEnabled) private var experimentalFeaturesEnabled = false
     var showMissingGroqAPIKeyWarning: Bool = false
 
     var body: some View {
@@ -97,11 +98,13 @@ struct MainWindowView: View {
                 sectionHeader("Preferences")
             }
 
-            Section {
-                sidebarRow(.experimental)
-                sidebarRow(.trainingData)
-            } header: {
-                sectionHeader("Experimental")
+            if experimentalFeaturesEnabled {
+                Section {
+                    sidebarRow(.experimental)
+                    sidebarRow(.trainingData)
+                } header: {
+                    sectionHeader("Experimental")
+                }
             }
         }
         .listStyle(.sidebar)

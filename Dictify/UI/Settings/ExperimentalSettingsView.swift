@@ -3,13 +3,12 @@ import SwiftUI
 /// Features that are still being proven out: training mode, which collects
 /// recordings to fine-tune a speech model, and the ESP32 push-to-talk device
 /// (an M5Stack StickS3 running VoiceStick firmware, which pairs over
-/// Bluetooth LE and acts as both a trigger and a microphone).
+/// Bluetooth LE and acts as both a trigger and a microphone). Shown only while
+/// experimental features are enabled in General.
 struct ExperimentalSettingsView: View {
     @EnvironmentObject var appState: AppState
 
-    // Keep in step with `DictifySettings.stickEnabled`, which is what
-    // `AppDelegate` reads.
-    @AppStorage("stickEnabled") private var stickEnabled: Bool = false
+    @AppStorage(DictifySettings.Keys.stickEnabled) private var stickEnabled: Bool = false
     @AppStorage(DictifySettings.Keys.trainingDataCollectionEnabled) private var trainingModeEnabled = false
 
     var body: some View {
