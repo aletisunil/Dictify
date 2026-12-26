@@ -62,6 +62,12 @@ final class SpeechTranscriber: Sendable {
         provider.parakeetModel.map(engine.isInstalled) ?? true
     }
 
+    /// Call as a recording starts; see `ParakeetEngine.warmUp`.
+    func warmUp(_ provider: TranscriptionProvider) async {
+        guard let model = provider.parakeetModel else { return }
+        await engine.warmUp(model)
+    }
+
     /// Throws `APIError.emptyTranscription` when nothing was said.
     func transcribe(
         _ audio: CapturedAudio,

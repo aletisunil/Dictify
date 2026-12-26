@@ -174,7 +174,7 @@ final class OnboardingFlow: ObservableObject {
             .dropFirst()
             .sink { [weak self] state in self?.pipelineChanged(to: state) }
             .store(in: &cancellables)
-        appState.$audioLevels
+        appState.meter.$levels
             .sink { [weak self] levels in self?.receiveDictationLevels(levels) }
             .store(in: &cancellables)
         refreshModelStatus()

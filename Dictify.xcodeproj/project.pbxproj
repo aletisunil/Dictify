@@ -26,7 +26,7 @@
 		A100000A4 /* StickAudioCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000A4 /* StickAudioCapture.swift */; };
 		A100000A5 /* ExperimentalSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B100000A5 /* ExperimentalSettingsView.swift */; };
 		A10000005 /* AudioEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000005 /* AudioEngine.swift */; };
-		A10000006 /* AudioLevelProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000006 /* AudioLevelProvider.swift */; };
+		A10000006 /* RecordingMeter.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000006 /* RecordingMeter.swift */; };
 		A10000007 /* GroqClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000007 /* GroqClient.swift */; };
 		A10000008 /* WhisperService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000008 /* WhisperService.swift */; };
 		A10000009 /* GPTOssService.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000009 /* GPTOssService.swift */; };
@@ -128,7 +128,7 @@
 		B100000A4 /* StickAudioCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StickAudioCapture.swift; sourceTree = "<group>"; };
 		B100000A5 /* ExperimentalSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExperimentalSettingsView.swift; sourceTree = "<group>"; };
 		B10000005 /* AudioEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioEngine.swift; sourceTree = "<group>"; };
-		B10000006 /* AudioLevelProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioLevelProvider.swift; sourceTree = "<group>"; };
+		B10000006 /* RecordingMeter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingMeter.swift; sourceTree = "<group>"; };
 		B10000007 /* GroqClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroqClient.swift; sourceTree = "<group>"; };
 		B10000008 /* WhisperService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhisperService.swift; sourceTree = "<group>"; };
 		B10000009 /* GPTOssService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GPTOssService.swift; sourceTree = "<group>"; };
@@ -292,7 +292,7 @@
 				B10000005 /* AudioEngine.swift */,
 				B100000A3 /* AudioCaptureSource.swift */,
 				B10000090 /* MediaPlaybackController.swift */,
-				B10000006 /* AudioLevelProvider.swift */,
+				B10000006 /* RecordingMeter.swift */,
 				B10000C80 /* MicrophoneMeter.swift */,
 			);
 			path = Audio;
@@ -622,7 +622,7 @@
 				A100000A5 /* ExperimentalSettingsView.swift in Sources */,
 				A10000005 /* AudioEngine.swift in Sources */,
 				A10000090 /* MediaPlaybackController.swift in Sources */,
-				A10000006 /* AudioLevelProvider.swift in Sources */,
+				A10000006 /* RecordingMeter.swift in Sources */,
 				A10000007 /* GroqClient.swift in Sources */,
 				A10000008 /* WhisperService.swift in Sources */,
 				A10000009 /* GPTOssService.swift in Sources */,

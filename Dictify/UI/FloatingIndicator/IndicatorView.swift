@@ -2,6 +2,7 @@ import SwiftUI
 
 struct IndicatorView: View {
     @ObservedObject var appState: AppState
+    @ObservedObject var meter: RecordingMeter
     @AppStorage("showElapsedTime") private var showElapsedTime: Bool = true
 
     var body: some View {
@@ -26,7 +27,7 @@ struct IndicatorView: View {
     private var indicatorContent: some View {
         HStack(spacing: 8) {
             if appState.pipelineState.isRecording {
-                WaveformView(levels: appState.audioLevels)
+                WaveformView(levels: meter.levels)
                     .frame(maxWidth: .infinity)
                     .frame(height: 30)
 
@@ -99,19 +100,19 @@ struct IndicatorView: View {
     }
 
     private var elapsedTimeView: some View {
-        Text(formatTime(appState.recordingElapsed))
+        Text(formatTime(meter.elapsed))
             .font(.system(size: 10, weight: .medium, design: .monospaced))
             .foregroundStyle(.secondary)
     }
 
     /// Seconds until `maxRecordingDuration` auto-stops the capture.
     private var remainingBeforeCap: TimeInterval {
-        Constants.Audio.maxRecordingDuration - appState.recordingElapsed
+        Constants.Audio.maxRecordingDuration - meter.elapsed
     }
 
     private var isNearCap: Bool {
         appState.pipelineState.isRecording
-            && appState.recordingElapsed > 0
+            && meter.elapsed > 0
             && remainingBeforeCap <= Constants.Audio.recordingCapWarningLead
     }
 

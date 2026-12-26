@@ -332,6 +332,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // middle of the setup. Closing the setup checks the permissions again.
         appState.permissionReGrantNeeded = false
         mainWindow?.orderOut(nil)
+        releaseMainWindowContent()
         activateApp()
         showOnboarding()
     }
@@ -431,11 +432,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.backgroundColor = .appWindowBackground
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
+        window.delegate = self
         window.contentMinSize = NSSize(width: 900, height: 620)
         window.center()
         window.contentView = NSHostingView(rootView: rootView)
         mainWindow = window
         bringToFront(window)
+    }
+
+    /// Lets go of the pages when the window is closed. A closed window keeps
+    /// its views, and they go on being laid out and drawn for every change of
+    /// `AppState`, unseen. The window itself stays, with its size and place;
+    /// `showMainWindow` puts new pages in it.
+    @MainActor
+    private func releaseMainWindowContent() {
+        // After the window is gone from the screen, or it would flash empty.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let window = self?.mainWindow, !window.isVisible, !window.isMiniaturized else { return }
+                window.contentView = nil
+            }
+        }
     }
 
     /// Legacy alias — some call sites still ask to open "Settings".
@@ -590,11 +607,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 // MARK: - NSWindowDelegate
 
 extension AppDelegate: NSWindowDelegate {
-    /// The user closed the setup. It continues on the same page next time. If
-    /// it was a replay, Dictify goes back to work.
     func windowWillClose(_ notification: Notification) {
-        guard let window = notification.object as? OnboardingWindow, window === onboardingWindow else { return }
-        endOnboarding()
-        if appState.settings.hasCompletedOnboarding { startKeyMonitor() }
+        guard let window = notification.object as? NSWindow else { return }
+        if window === mainWindow {
+            releaseMainWindowContent()
+        } else if window === onboardingWindow {
+            // The user closed the setup. It continues on the same page next
+            // time. If it was a replay, Dictify goes back to work.
+            endOnboarding()
+            if appState.settings.hasCompletedOnboarding { startKeyMonitor() }
+        }
     }
 }

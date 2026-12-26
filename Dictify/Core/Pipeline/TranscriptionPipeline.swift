@@ -77,6 +77,9 @@ actor TranscriptionPipeline {
         /// learning is off or no other app is frontmost.
         let correctionTarget: CorrectionWatcher.Target?
         let preferredDeviceUID: String
+        let provider: TranscriptionProvider
+        /// Groq will be asked to transcribe or refine this dictation.
+        let usesGroq: Bool
     }
     /// The app (and, in a browser, website) focused when this dictation
     /// started, plus the text around its cursor - where the text will be
@@ -154,8 +157,7 @@ actor TranscriptionPipeline {
                 // Entering .recording also resets a stale error (e.g. 400 from
                 // the previous attempt) so the next activation isn't blocked.
                 appState.pipelineState = .recording
-                appState.audioLevels = Array(repeating: 0, count: 15)
-                appState.recordingElapsed = 0
+                appState.meter.reset()
 
                 // Snapshot the app being dictated into now — focus may move to
                 // Dictify's UI or elsewhere before insertion time. NSWorkspace
@@ -182,7 +184,10 @@ actor TranscriptionPipeline {
                 return StartContext(
                     targetRequest: targetRequest,
                     correctionTarget: correctionTarget,
-                    preferredDeviceUID: settings.selectedInputDeviceUID
+                    preferredDeviceUID: settings.selectedInputDeviceUID,
+                    provider: settings.transcriptionProvider,
+                    usesGroq: appState.hasAPIKeyConfigured
+                        && (settings.refinementEnabled || settings.transcriptionProvider.parakeetModel == nil)
                 )
             default:
                 return nil
@@ -200,8 +205,7 @@ actor TranscriptionPipeline {
             await MainActor.run {
                 if case .recording = appState.pipelineState {
                     appState.pipelineState = .idle
-                    appState.audioLevels = Array(repeating: 0, count: 15)
-                    appState.recordingElapsed = 0
+                    appState.meter.reset()
                 }
             }
             return
@@ -224,6 +228,11 @@ actor TranscriptionPipeline {
         // already-running media helper, so it costs nothing on this path and
         // no longer has to be deferred until after the recording cue.
         await mediaController.pauseForDictation()
+        // Let go again already: do not open the microphone at all.
+        guard generation == startGeneration else {
+            await resumeMediaIfNeeded()
+            return
+        }
 
         if choice == .stick, let stickCapture {
             activeSource = stickCapture
@@ -241,7 +250,7 @@ actor TranscriptionPipeline {
             try await activeSource.startCapture(
                 preferredDeviceUID: context.preferredDeviceUID,
                 levelCallback: { [weak appState] levels in
-                    appState?.audioLevels = levels
+                    appState?.meter.levels = levels
                 },
                 onInterruption: { [weak self] reason in
                     guard let self = self else { return }
@@ -255,6 +264,7 @@ actor TranscriptionPipeline {
             }
             recordingStartedAt = Date()
             scheduleMaxDurationStop()
+            warmUp(context.provider, groq: context.usesGroq)
 
             // UI is already showing; the Tink stays truthful — it means "mic
             // is live, start talking", which matters on the Bluetooth retry
@@ -264,24 +274,34 @@ actor TranscriptionPipeline {
             }
             await startElapsedTimer()
         } catch {
+            // A stop/cancel ended this start. It has cleaned up and owns the
+            // state now, and a newer dictation may be recording already.
+            guard generation == startGeneration else {
+                await resumeMediaIfNeeded()
+                return
+            }
             activeSource.stopCapture()
             cancelMaxDurationStop()
             await resumeMediaIfNeeded()
             Log.pipeline.error("Failed to start capture: \(error.localizedDescription, privacy: .public)")
-            // A stop/cancel may have interleaved at the await above; it owns
-            // the state now, so don't overwrite its .idle with an error.
-            guard generation == startGeneration else {
-                return
-            }
+            guard generation == startGeneration else { return }
             recordingIsOpen = false
             let message = (error as? AudioEngineError)?.indicatorMessage ?? "Microphone unavailable"
             await MainActor.run {
                 appState.pipelineState = .error(message)
-                appState.audioLevels = Array(repeating: 0, count: 15)
-                appState.recordingElapsed = 0
+                appState.meter.reset()
                 appState.playSound("Basso")
             }
         }
+    }
+
+    /// Gets the model and the connection ready while the user speaks. Both
+    /// are slow on the first use after a pause.
+    private func warmUp(_ provider: TranscriptionProvider, groq: Bool) {
+        let transcriber = transcriber
+        let groqClient = groqClient
+        Task.detached { await transcriber.warmUp(provider) }
+        if groq { Task.detached { await groqClient.warmUp() } }
     }
 
     func stopRecording() async {
@@ -293,8 +313,7 @@ actor TranscriptionPipeline {
             await MainActor.run {
                 if case .recording = appState.pipelineState {
                     appState.pipelineState = .idle
-                    appState.audioLevels = Array(repeating: 0, count: 15)
-                    appState.recordingElapsed = 0
+                    appState.meter.reset()
                 }
             }
             return
@@ -319,7 +338,7 @@ actor TranscriptionPipeline {
 
         let shownElapsed = await MainActor.run {
             appState.playSound("Pop")
-            return appState.recordingElapsed
+            return appState.meter.elapsed
         }
         // What the indicator's timer showed at the end, next to the real
         // length: a timer that does not follow the source shows 0 here.
@@ -329,8 +348,7 @@ actor TranscriptionPipeline {
             dropTargetContext()
             await MainActor.run {
                 appState.pipelineState = .idle
-                appState.audioLevels = Array(repeating: 0, count: 15)
-                appState.recordingElapsed = 0
+                appState.meter.reset()
             }
             return
         }
@@ -414,8 +432,7 @@ actor TranscriptionPipeline {
             let message = inputSource == "voicestick" ? "No sound from VoiceStick" : "No sound from the mic"
             await MainActor.run {
                 appState.pipelineState = .error(message)
-                appState.audioLevels = Array(repeating: 0, count: 15)
-                appState.recordingElapsed = 0
+                appState.meter.reset()
                 appState.playSound("Basso")
             }
             return
@@ -711,8 +728,7 @@ actor TranscriptionPipeline {
 
         await MainActor.run {
             appState.pipelineState = .idle
-            appState.audioLevels = Array(repeating: 0, count: 15)
-            appState.recordingElapsed = 0
+            appState.meter.reset()
             appState.playSound("Glass")
             if outcome == .parkedUnconfirmed {
                 Self.announceParkedDictation(unconfirmed: true)
@@ -745,8 +761,7 @@ actor TranscriptionPipeline {
         await resumeMediaIfNeeded()
         await MainActor.run {
             appState.pipelineState = .idle
-            appState.audioLevels = Array(repeating: 0, count: 15)
-            appState.recordingElapsed = 0
+            appState.meter.reset()
         }
     }
 
@@ -770,8 +785,7 @@ actor TranscriptionPipeline {
         let message = reason.userMessage
         await MainActor.run {
             appState.pipelineState = .error(message)
-            appState.audioLevels = Array(repeating: 0, count: 15)
-            appState.recordingElapsed = 0
+            appState.meter.reset()
             appState.playSound("Basso")
         }
     }
@@ -797,7 +811,7 @@ actor TranscriptionPipeline {
         let state = appState
         await MainActor.run {
             elapsedTimer.start {
-                state.recordingElapsed = source.recordingDuration
+                state.meter.elapsed = source.recordingDuration
             }
         }
     }
@@ -1151,8 +1165,7 @@ actor TranscriptionPipeline {
     private func returnToIdle() async {
         await MainActor.run {
             appState.pipelineState = .idle
-            appState.audioLevels = Array(repeating: 0, count: 15)
-            appState.recordingElapsed = 0
+            appState.meter.reset()
         }
     }
 
@@ -1162,8 +1175,7 @@ actor TranscriptionPipeline {
             Log.pipeline.notice("Request cancelled — returning to idle")
             await MainActor.run {
                 appState.pipelineState = .idle
-                appState.audioLevels = Array(repeating: 0, count: 15)
-                appState.recordingElapsed = 0
+                appState.meter.reset()
             }
             return
         }
@@ -1178,8 +1190,7 @@ actor TranscriptionPipeline {
 
         await MainActor.run {
             appState.pipelineState = .error(message)
-            appState.audioLevels = Array(repeating: 0, count: 15)
-            appState.recordingElapsed = 0
+            appState.meter.reset()
             appState.playSound("Basso")
         }
     }

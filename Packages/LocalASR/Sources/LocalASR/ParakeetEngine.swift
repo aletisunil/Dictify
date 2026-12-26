@@ -84,6 +84,11 @@ public actor ParakeetEngine {
     private var managers: [ParakeetModel: AsrManager] = [:]
     private var loading: [ParakeetModel: Task<AsrManager, Error>] = [:]
     private var downloads: [ParakeetModel: Task<Void, Error>] = [:]
+    /// When each model last ran.
+    private var lastRun: [ParakeetModel: ContinuousClock.Instant] = [:]
+    /// The Neural Engine is slow on its first run after a pause: two to three
+    /// times as slow after a few minutes.
+    private static let coolDown: Duration = .seconds(30)
     private let logger = Logger(subsystem: "com.dictify.app", category: "localasr")
 
     public init(modelsDirectory: URL) {
@@ -236,6 +241,16 @@ public actor ParakeetEngine {
 
     // MARK: - Transcription
 
+    /// Runs a loaded model on a second of silence when it has not run for a
+    /// while. Call it as a recording starts, so that the pause is paid for
+    /// while the user speaks. Never loads a model.
+    public func warmUp(_ model: ParakeetModel) async {
+        guard managers[model] != nil else { return }
+        if let last = lastRun[model], ContinuousClock.now - last < Self.coolDown { return }
+        guard let run = try? await transcribe([], with: model) else { return }
+        logger.notice("Warmed up \(model.rawValue, privacy: .public) in \(Int(run.processingTime * 1000), privacy: .public)ms")
+    }
+
     /// Transcribes 16 kHz mono Float32 samples. Loads the model first when it
     /// is not in memory; that time is reported apart as `loadTime`.
     public func transcribe(_ samples: [Float], with model: ParakeetModel) async throws -> ParakeetTranscription {
@@ -255,6 +270,7 @@ public actor ParakeetEngine {
         let start = ContinuousClock.now
         var decoderState = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
         let result = try await manager.transcribe(input, decoderState: &decoderState)
+        lastRun[model] = .now
         return ParakeetTranscription(
             text: result.text.trimmingCharacters(in: .whitespacesAndNewlines),
             confidence: result.confidence,

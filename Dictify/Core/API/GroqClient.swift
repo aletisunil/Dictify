@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 final class GroqClient: @unchecked Sendable {
     private let session: URLSession
@@ -48,6 +49,27 @@ final class GroqClient: @unchecked Sendable {
         }
     }
 
+    /// When the last answer came in.
+    private let lastUsed = OSAllocatedUnfairLock(initialState: Date.distantPast)
+    /// After this long without a request, the connection may have been closed.
+    private static let connectionLifetime: TimeInterval = 45
+
+    /// Opens the connection to Groq when the last one has gone, so that the
+    /// next request does not wait for it. Call it as a recording starts.
+    /// Carries no key and no user data; Groq answers with an error, which is
+    /// all that is needed.
+    func warmUp() async {
+        guard let url = URL(string: Constants.API.modelsEndpoint),
+              Date().timeIntervalSince(lastUsed.withLock { $0 }) > Self.connectionLifetime else { return }
+        var request = URLRequest(url: url)
+        request.httpMethod = "HEAD"
+        request.timeoutInterval = 5
+        let start = Date()
+        guard (try? await session.data(for: request)) != nil else { return }
+        lastUsed.withLock { $0 = Date() }
+        Log.api.notice("Connection to Groq opened in \(Int(Date().timeIntervalSince(start) * 1000), privacy: .public)ms")
+    }
+
     /// `URLSession.data(for:)` honours `Task.isCancelled`, so wrapping callers
     /// in a `Task` + calling `task.cancel()` cleanly aborts the request.
     func performRequest(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
@@ -75,6 +97,7 @@ final class GroqClient: @unchecked Sendable {
                     throw APIError.invalidResponse
                 }
 
+                lastUsed.withLock { $0 = Date() }
                 let elapsedMs = Int(Date().timeIntervalSince(start) * 1000)
                 switch httpResponse.statusCode {
                 case 200...299:

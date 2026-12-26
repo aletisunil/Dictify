@@ -117,7 +117,7 @@ final class IndicatorWindow {
             width: Constants.UI.indicatorWidth,
             height: Constants.UI.indicatorHeight
         )
-        let contentView = IndicatorView(appState: appState)
+        let contentView = IndicatorView(appState: appState, meter: appState.meter)
             .frame(width: Constants.UI.indicatorWidth, height: Constants.UI.indicatorHeight)
 
         let hostingView = NSHostingView(rootView: contentView)

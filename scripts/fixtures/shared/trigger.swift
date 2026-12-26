@@ -14,11 +14,16 @@
 // closer than a second process could start: an accidental tap right after a
 // dictation.
 //
-// Usage: trigger <hold-seconds> [<x> <y> [<tap-seconds>]]
+// With "-" for the hold, the button stays down until standard input closes, so
+// a harness can hold it for exactly as long as something else takes. It is let
+// go after two minutes in any case.
+//
+// Usage: trigger <hold-seconds|-> [<x> <y> [<tap-seconds>]]
 //        (global points, top-left origin)
 import Cocoa
 
 let args = CommandLine.arguments
+let holdsUntilInputCloses = args.count > 1 && args[1] == "-"
 let hold = Double(args.count > 1 ? args[1] : "4") ?? 4
 let at: CGPoint = args.count > 3
     ? CGPoint(x: Double(args[2]) ?? 0, y: Double(args[3]) ?? 0)
@@ -37,7 +42,16 @@ func post(_ type: CGEventType) {
 }
 
 post(.otherMouseDown)
-Thread.sleep(forTimeInterval: hold)
+if holdsUntilInputCloses {
+    let closed = DispatchSemaphore(value: 0)
+    DispatchQueue.global().async {
+        _ = FileHandle.standardInput.readDataToEndOfFile()
+        closed.signal()
+    }
+    _ = closed.wait(timeout: .now() + 120)
+} else {
+    Thread.sleep(forTimeInterval: hold)
+}
 post(.otherMouseUp)
 if args.count > 4, let tap = Double(args[4]) {
     Thread.sleep(forTimeInterval: 0.02)

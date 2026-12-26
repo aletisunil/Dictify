@@ -50,8 +50,8 @@ final class AppState: ObservableObject {
             }
         }
     }
-    @Published var audioLevels: [Float] = Array(repeating: 0, count: 15)
-    @Published var recordingElapsed: TimeInterval = 0
+    /// Not forwarded through `objectWillChange`; see `RecordingMeter`.
+    let meter = RecordingMeter()
     @Published private(set) var hasAPIKeyConfigured = false {
         didSet { refreshReadiness() }
     }

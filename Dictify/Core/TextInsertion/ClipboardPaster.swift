@@ -50,13 +50,15 @@ final class ClipboardPaster {
         let token = stash.takeOver(with: text)
 
         Task {
-            // Let the pasteboard write settle before the keystroke.
-            try? await Task.sleep(nanoseconds: 50_000_000)
+            // Let the pasteboard write settle before the keystroke, and read
+            // the field in that time.
+            async let settled: Void? = try? await Task.sleep(nanoseconds: 50_000_000)
 
             // Two witnesses: the field, read before the ⌘V and watched after
             // it, and the clipboard, which tells when an app asks for the
             // lazily written text. See `PasteVerifier`.
             let probe = await PasteVerifier.probe()
+            _ = await settled
             let postedAt = Date()
             Self.simulatePaste()
             let (verdict, signal) = await PasteVerifier.verify(probe, reads: token.reads, postedAt: postedAt)
@@ -77,7 +79,7 @@ final class ClipboardPaster {
         return .success
     }
 
-    static func shouldSkipAccessibilityFor(bundleID: String?) -> Bool {
+    nonisolated static func shouldSkipAccessibilityFor(bundleID: String?) -> Bool {
         guard let bundleID else { return false }
         return clipboardOnlyBundleIDs.contains(bundleID)
     }

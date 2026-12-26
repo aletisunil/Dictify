@@ -283,6 +283,13 @@ final class AudioEngine: @unchecked Sendable {
     // thread on it for long — only short `sync` appends + state reads.
     private let stateQueue = DispatchQueue(label: "com.dictify.audioengine.state")
 
+    /// Every change to the engine and its tap happens on this queue, so that a
+    /// stop, a start and a recovery take turns. Whoever starts something checks
+    /// `captureGeneration` here first, and whoever stops something raises it
+    /// before coming here: nothing can then be started again after a stop.
+    /// Never enter it with `stateQueue` held.
+    private let hardwareQueue = DispatchQueue(label: "com.dictify.audioengine.hardware")
+
     // Recreated during start retries: once an input route goes bad, the engine's
     // inputNode can hold a stale hardware format that `reset()` does not flush,
     // and every subsequent start fails with -10868 until the instance is replaced.
@@ -314,8 +321,9 @@ final class AudioEngine: @unchecked Sendable {
     /// True while a config-change recovery is in flight, so the burst of
     /// notifications a single route switch emits doesn't stack restarts.
     private var isRecovering = false
-    /// Bumped on every start/stop/teardown. A recovery captures the value at
-    /// entry and bails if it changed (capture ended underneath it).
+    /// Bumped on every start, and as the first thing in every stop. A start or
+    /// recovery captures the value at entry and bails if it changed (capture
+    /// ended underneath it).
     private var captureGeneration = 0
 
     private let targetSampleRate: Double = Constants.Audio.sampleRate
@@ -356,10 +364,13 @@ final class AudioEngine: @unchecked Sendable {
     /// audio I/O runs and the system mic-in-use indicator stays off.
     /// Call only when microphone permission is already granted.
     func prewarm() {
-        let busy = stateQueue.sync { tapInstalled }
-        guard busy == false else { return }
-        let inputFormat = engine.inputNode.outputFormat(forBus: 0)
-        engine.prepare()
+        let inputFormat = hardwareQueue.sync { () -> AVAudioFormat? in
+            guard !stateQueue.sync(execute: { tapInstalled }) else { return nil }
+            let format = engine.inputNode.outputFormat(forBus: 0)
+            engine.prepare()
+            return format
+        }
+        guard let inputFormat else { return }
         Log.audio.notice("Engine prewarmed (input: \(inputFormat.sampleRate, privacy: .public) Hz, \(inputFormat.channelCount, privacy: .public) ch)")
     }
 
@@ -372,7 +383,7 @@ final class AudioEngine: @unchecked Sendable {
         levelCallback: @escaping @MainActor @Sendable ([Float]) -> Void,
         onInterruption: @escaping @Sendable (AudioEngineInterruption) -> Void
     ) async throws {
-        let already = stateQueue.sync { tapInstalled }
+        let already = hardwareQueue.sync { stateQueue.sync { tapInstalled } }
         guard !already else { throw AudioEngineError.alreadyRecording }
 
         guard let targetFormat = AVAudioFormat(
@@ -384,7 +395,7 @@ final class AudioEngine: @unchecked Sendable {
             throw AudioEngineError.formatCreationFailed
         }
 
-        stateQueue.sync {
+        let generation = stateQueue.sync {
             audioBuffer = Data()
             if keepsAudio {
                 audioBuffer.reserveCapacity(
@@ -404,6 +415,7 @@ final class AudioEngine: @unchecked Sendable {
             self.preferredDeviceUID = preferredDeviceUID
             isRecovering = false
             captureGeneration += 1
+            return captureGeneration
         }
         interruptionHandler = onInterruption
 
@@ -415,13 +427,16 @@ final class AudioEngine: @unchecked Sendable {
         // buffer is delivered. The first attempt provokes the switch; retrying once
         // the route settles picks up the node's new format and succeeds.
         do {
-            try await startEngineWithRetry(preferredDeviceUID: preferredDeviceUID, levelCallback: levelCallback)
+            try await startEngineWithRetry(
+                preferredDeviceUID: preferredDeviceUID, levelCallback: levelCallback, generation: generation
+            )
         } catch {
+            // Stopped meanwhile: the stop has cleaned up.
+            guard isCurrent(generation) else { throw error }
             // Roll back partial state; do not fire interruption handler for a
-            // start failure — the throw is the signal.
-            engine.inputNode.removeTap(onBus: 0)
+            // start failure — the throw is the signal. A failed attempt has
+            // removed its own tap.
             stateQueue.sync {
-                tapInstalled = false
                 recordingStartTime = nil
                 currentConverter = nil
                 currentInputFormat = nil
@@ -432,12 +447,19 @@ final class AudioEngine: @unchecked Sendable {
             throw error
         }
 
-        stateQueue.sync { isCapturing = true }
-
         // Install observers only after a clean start: the A2DP→HFP switch we provoke
         // above fires an AVAudioEngineConfigurationChange, and reacting to it mid-retry
         // would tear down capture just as it's coming up.
-        installObservers()
+        try hardwareQueue.sync {
+            guard isCurrent(generation) else { throw AudioEngineError.startAborted }
+            stateQueue.sync { isCapturing = true }
+            installObservers()
+        }
+    }
+
+    /// False once the capture that `generation` stands for has been stopped.
+    private func isCurrent(_ generation: Int) -> Bool {
+        stateQueue.sync { captureGeneration == generation }
     }
 
     /// Installs the input tap and starts the engine, retrying when a Bluetooth
@@ -453,13 +475,10 @@ final class AudioEngine: @unchecked Sendable {
     private func startEngineWithRetry(
         preferredDeviceUID: String,
         levelCallback: @escaping @MainActor @Sendable ([Float]) -> Void,
+        generation: Int,
         maxAttempts: Int = 4
     ) async throws {
-        let bufferSize: AVAudioFrameCount = 4096
         var lastError: Error?
-        // Snapshot at entry: a stopCapture/tearDown during an await bumps this,
-        // and we must not bring the engine back up underneath it.
-        let generation = stateQueue.sync { captureGeneration }
         // Resolve the selected mic once — resolving enumerates every CoreAudio
         // device. Re-resolved only when the engine is replaced, since a device
         // can (dis)appear across the longer backoffs.
@@ -477,59 +496,93 @@ final class AudioEngine: @unchecked Sendable {
         var preferredDevice = try Self.resolveInputDevice(preferredUID: preferredDeviceUID)
 
         for attempt in 1...maxAttempts {
-            guard stateQueue.sync(execute: { captureGeneration }) == generation else {
-                throw AudioEngineError.startAborted
+            let failure = try hardwareQueue.sync { () throws -> Error? in
+                // A stop during a wait below, or just now, has the last word.
+                guard isCurrent(generation) else { throw AudioEngineError.startAborted }
+                // Attempts 1–2 retry the existing engine (covers the normal HFP
+                // settle); from attempt 3 assume the inputNode is stale and rebuild.
+                if attempt >= 3 {
+                    engine = AVAudioEngine()
+                    preferredDevice = try Self.resolveInputDevice(preferredUID: preferredDeviceUID)
+                    Log.audio.notice("Replaced AVAudioEngine instance for attempt \(attempt, privacy: .public)/\(maxAttempts, privacy: .public)")
+                }
+                return try startEngine(on: preferredDevice, levelCallback: levelCallback)
             }
-            // Attempts 1–2 retry the existing engine (covers the normal HFP
-            // settle); from attempt 3 assume the inputNode is stale and rebuild.
-            if attempt >= 3 {
-                engine = AVAudioEngine()
-                preferredDevice = try Self.resolveInputDevice(preferredUID: preferredDeviceUID)
-                Log.audio.notice("Replaced AVAudioEngine instance for attempt \(attempt, privacy: .public)/\(maxAttempts, privacy: .public)")
-            }
-            let inputNode = engine.inputNode
-            applyPreferredInputDevice(preferredDevice, to: inputNode)
-
-            // Re-read the live input format each attempt; a prior failed start may
-            // have flipped the device into a new sample rate.
-            let inputFormat = inputNode.outputFormat(forBus: 0)
-            guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
-                throw AudioEngineError.inputUnavailable
-            }
-
-            // `format: nil` taps the node's *live* format at install time; the
-            // converter is built lazily in `handleTap` from the buffer's actual
-            // format, so a rate change after this point is still handled.
-            inputNode.installTap(onBus: 0, bufferSize: bufferSize, format: nil) { [weak self] buffer, _ in
-                self?.handleTap(buffer: buffer, levelCallback: levelCallback)
-            }
-            stateQueue.sync { tapInstalled = true }
-
-            do {
-                try engine.start()
+            guard let failure else {
                 Log.audio.notice("Engine started (attempt \(attempt, privacy: .public))")
                 Log.pipelineSignpost.emitEvent("engine-started")
                 return
-            } catch {
-                lastError = error
-                inputNode.removeTap(onBus: 0)
-                stateQueue.sync { tapInstalled = false }
-                engine.reset()
-                Log.audio.notice(
-                    "Engine start attempt \(attempt, privacy: .public)/\(maxAttempts, privacy: .public) failed at input rate \(inputFormat.sampleRate, privacy: .public) Hz (\(error.localizedDescription, privacy: .public)); retrying after route settles"
-                )
-                if attempt < maxAttempts {
-                    // Let the provoked Bluetooth route change settle before retrying.
-                    // Doubling backoff (0.2/0.4/0.8s): HFP switches routinely take
-                    // longer than the old fixed 0.2s window. Task.sleep (not
-                    // Thread.sleep) so the caller's actor isn't held hostage — a
-                    // quick key release must be able to run stop/cancel meanwhile.
-                    try? await Task.sleep(nanoseconds: UInt64(0.2 * pow(2.0, Double(attempt - 1)) * 1_000_000_000))
-                }
+            }
+            lastError = failure
+            Log.audio.notice(
+                "Engine start attempt \(attempt, privacy: .public)/\(maxAttempts, privacy: .public) failed (\(failure.localizedDescription, privacy: .public)); retrying after route settles"
+            )
+            if attempt < maxAttempts {
+                // Let the provoked Bluetooth route change settle before retrying.
+                // Doubling backoff (0.2/0.4/0.8s): HFP switches routinely take
+                // longer than the old fixed 0.2s window. Task.sleep (not
+                // Thread.sleep) so the caller's actor isn't held hostage — a
+                // quick key release must be able to run stop/cancel meanwhile.
+                try? await Task.sleep(nanoseconds: UInt64(0.2 * pow(2.0, Double(attempt - 1)) * 1_000_000_000))
             }
         }
 
         throw lastError ?? AudioEngineError.inputUnavailable
+    }
+
+    /// On `hardwareQueue`. One attempt to install the tap and start the engine.
+    /// Returns why the engine did not start, with the tap gone again, or nil.
+    private func startEngine(
+        on device: AudioDeviceID?, levelCallback: @escaping @MainActor @Sendable ([Float]) -> Void
+    ) throws -> Error? {
+        let inputNode = engine.inputNode
+        applyPreferredInputDevice(device, to: inputNode)
+
+        // Re-read the live input format each attempt; a prior failed start may
+        // have flipped the device into a new sample rate.
+        let inputFormat = inputNode.outputFormat(forBus: 0)
+        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+            throw AudioEngineError.inputUnavailable
+        }
+
+        // `format: nil` taps the node's *live* format at install time; the
+        // converter is built lazily in `handleTap` from the buffer's actual
+        // format, so a rate change after this point is still handled.
+        inputNode.installTap(onBus: 0, bufferSize: 4096, format: nil) { [weak self] buffer, _ in
+            self?.handleTap(buffer: buffer, levelCallback: levelCallback)
+        }
+        stateQueue.sync { tapInstalled = true }
+
+        do {
+            try engine.start()
+            return nil
+        } catch {
+            removeTapIfInstalled()
+            engine.reset()
+            return error
+        }
+    }
+
+    /// On `hardwareQueue`.
+    private func removeTapIfInstalled() {
+        guard stateQueue.sync(execute: { tapInstalled }) else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        stateQueue.sync { tapInstalled = false }
+    }
+
+    /// Lets go of the microphone. Raise `captureGeneration` first.
+    private func releaseHardware() {
+        hardwareQueue.sync {
+            removeObservers()
+            removeTapIfInstalled()
+            unbindInputDevice()
+            #if DEBUG
+            // Holds the stop open, for E2E runs of what macOS reports in that
+            // time: -debugMicrophoneStopDelay '<real>0.4</real>'.
+            Thread.sleep(forTimeInterval: UserDefaults.standard.double(forKey: "debugMicrophoneStopDelay"))
+            #endif
+            if engine.isRunning { engine.stop() }
+        }
     }
 
     /// The device to bind for this capture (see `AudioDeviceManager.resolveInput`).
@@ -706,10 +759,11 @@ final class AudioEngine: @unchecked Sendable {
         configObserver = nc.addObserver(
             forName: .AVAudioEngineConfigurationChange,
             object: nil,
-            queue: .main
+            // Where it is posted: a post waits for its observers, and it can
+            // come from a call on `hardwareQueue` that the main thread waits for.
+            queue: nil
         ) { [weak self] _ in
             guard let self = self else { return }
-            Log.audio.notice("AVAudioEngine configuration change — attempting recovery")
             self.handleConfigurationChange()
         }
 
@@ -721,7 +775,9 @@ final class AudioEngine: @unchecked Sendable {
         ) { [weak self] _ in
             guard let self = self else { return }
             Log.audio.notice("System will sleep — tearing down capture")
-            self.tearDown(reason: .systemSleep)
+            // Not on the main thread, which the audio system may be waiting for.
+            let generation = self.stateQueue.sync { self.captureGeneration }
+            Task.detached(priority: .userInitiated) { self.tearDown(reason: .systemSleep, generation: generation) }
         }
     }
 
@@ -857,20 +913,13 @@ final class AudioEngine: @unchecked Sendable {
     /// the new format). Only if the restart fails do we surface `.deviceChanged`
     /// (device truly gone) or `.microphoneOff` (the lid closed over it).
     private func handleConfigurationChange() {
-        let proceed = stateQueue.sync { () -> Bool in
-            guard tapInstalled, !isRecovering else { return false }
+        let capture = stateQueue.sync { () -> (callback: @MainActor @Sendable ([Float]) -> Void, uid: String, generation: Int)? in
+            guard isCapturing, !isRecovering, let levelCallback else { return nil }
             isRecovering = true
-            return true
+            return (levelCallback, preferredDeviceUID, captureGeneration)
         }
-        guard proceed else { return }
-
-        let (callback, uid, generation) = stateQueue.sync {
-            (levelCallback, preferredDeviceUID, captureGeneration)
-        }
-        guard let callback = callback else {
-            stateQueue.sync { isRecovering = false }
-            return
-        }
+        guard let (callback, uid, generation) = capture else { return }
+        Log.audio.notice("AVAudioEngine configuration change — attempting recovery")
 
         // Off the main actor: the settle wait + retry must not stall the UI
         // run loop. Detached so it doesn't inherit the notification's context.
@@ -881,91 +930,64 @@ final class AudioEngine: @unchecked Sendable {
             // let the route reach its final format before we re-read it.
             try? await Task.sleep(nanoseconds: 150_000_000)
 
-            // Bail if capture ended (stop/teardown) while we were waiting.
-            guard self.stateQueue.sync(execute: { self.captureGeneration }) == generation else {
-                self.stateQueue.sync { self.isRecovering = false }
-                return
+            // Every step checks that the capture has not ended meanwhile. The
+            // stop has then cleaned up, and a new capture may be running.
+            self.hardwareQueue.sync {
+                guard self.isCurrent(generation) else { return }
+                self.removeTapIfInstalled()
+                self.engine.reset()
             }
-
-            if self.stateQueue.sync(execute: { self.tapInstalled }) {
-                self.engine.inputNode.removeTap(onBus: 0)
-                self.stateQueue.sync { self.tapInstalled = false }
-            }
-            self.engine.reset()
 
             do {
-                try await self.startEngineWithRetry(preferredDeviceUID: uid, levelCallback: callback)
-                // stopCapture/tearDown may have run during the restart window; if so,
-                // unwind the engine we just brought back up instead of leaving it live.
-                let stale = self.stateQueue.sync(execute: { self.captureGeneration }) != generation
-                if stale {
-                    self.engine.inputNode.removeTap(onBus: 0)
-                    if self.engine.isRunning { self.engine.stop() }
-                    self.stateQueue.sync {
-                        self.tapInstalled = false
-                        self.isRecovering = false
-                    }
-                    return
+                try await self.startEngineWithRetry(preferredDeviceUID: uid, levelCallback: callback, generation: generation)
+                let recovered = self.stateQueue.sync { () -> Bool in
+                    guard self.captureGeneration == generation else { return false }
+                    self.isRecovering = false
+                    return true
                 }
-                Log.audio.notice("Recovered capture after configuration change")
-                self.stateQueue.sync { self.isRecovering = false }
+                if recovered { Log.audio.notice("Recovered capture after configuration change") }
             } catch {
-                // Stopped meanwhile: the stop has collected the audio, and a new
-                // capture may be running that must not be torn down.
-                guard self.stateQueue.sync(execute: { self.captureGeneration }) == generation else { return }
+                guard self.isCurrent(generation) else { return }
                 Log.audio.error("Failed to recover after configuration change: \(error.localizedDescription, privacy: .public)")
-                self.stateQueue.sync { self.isRecovering = false }
                 if case AudioEngineError.builtInMicrophoneOffLidClosed = error {
-                    self.tearDown(reason: .microphoneOff)
+                    self.tearDown(reason: .microphoneOff, generation: generation)
                 } else {
-                    self.tearDown(reason: .deviceChanged)
+                    self.tearDown(reason: .deviceChanged, generation: generation)
                 }
             }
         }
     }
 
-    /// Force-stop the engine and notify the pipeline with `reason`.
-    private func tearDown(reason: AudioEngineInterruption) {
-        let tapped = stateQueue.sync { tapInstalled }
-        if tapped {
-            engine.inputNode.removeTap(onBus: 0)
-        }
-        unbindInputDevice()
-        if engine.isRunning {
-            engine.stop()
-        }
+    /// Force-stop the engine and notify the pipeline with `reason`, unless the
+    /// capture has ended by itself meanwhile.
+    private func tearDown(reason: AudioEngineInterruption, generation: Int) {
+        guard endCapture(ifCurrent: generation) else { return }
+        releaseHardware()
+        interruptionHandler?(reason)
+    }
+
+    /// Marks the capture as ended. Letting go of the microphone makes macOS
+    /// report a configuration change; it has to find no capture to recover, or
+    /// the microphone comes back on.
+    @discardableResult
+    private func endCapture(ifCurrent generation: Int? = nil) -> Bool {
         stateQueue.sync {
-            tapInstalled = false
+            if let generation, generation != captureGeneration { return false }
+            captureGeneration += 1
             isCapturing = false
             isRecovering = false
-            captureGeneration += 1
             levelCallback = nil
+            return true
         }
-        removeObservers()
-
-        let handler = interruptionHandler
-        handler?(reason)
     }
 
     @discardableResult
     func stopCapture() -> Data {
-        let tapped = stateQueue.sync { tapInstalled }
-        if tapped {
-            engine.inputNode.removeTap(onBus: 0)
-        }
-        unbindInputDevice()
-        if engine.isRunning {
-            engine.stop()
-        }
-        removeObservers()
+        endCapture()
+        releaseHardware()
         interruptionHandler = nil
 
         return stateQueue.sync {
-            tapInstalled = false
-            isCapturing = false
-            isRecovering = false
-            captureGeneration += 1
-            levelCallback = nil
             let result = audioBuffer
             audioBuffer = Data()
             recordingStartTime = nil

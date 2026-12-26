@@ -312,10 +312,12 @@ struct HomeView: View {
                 Circle()
                     .fill(Color.primary.opacity(0.06))
                     .frame(width: 56, height: 56)
-                Image(systemName: heroIcon)
-                    .font(.system(size: 22, weight: .regular))
-                    .foregroundStyle(heroIconTint)
-                    .symbolEffect(.pulse, options: .repeating, isActive: appState.pipelineState == .recording)
+                Pulsing(isActive: appState.pipelineState == .recording) {
+                    Image(systemName: heroIcon)
+                        .font(.system(size: 22, weight: .regular))
+                        .foregroundStyle(heroIconTint)
+                }
+                .fixedSize()
             }
 
             VStack(alignment: .leading, spacing: 4) {
@@ -912,6 +914,60 @@ struct EmptyStateCard: View {
     }
 }
 
+/// Fades its content in and out while active. macOS animates the layer on its
+/// own; `symbolEffect(.pulse)` draws every frame in the app, which took a fifth
+/// of a processor core for as long as a dictation went on.
+private struct Pulsing<Content: View>: NSViewRepresentable {
+    let isActive: Bool
+    @ViewBuilder let content: Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static var animationKey: String { "pulse" }
+
+    func makeNSView(context: Context) -> NSHostingView<Content> {
+        let view = NSHostingView(rootView: content)
+        view.wantsLayer = true
+        return view
+    }
+
+    func updateNSView(_ view: NSHostingView<Content>, context: Context) {
+        view.rootView = content
+        guard isActive, !reduceMotion else {
+            view.layer?.removeAnimation(forKey: Self.animationKey)
+            return
+        }
+        guard view.layer?.animation(forKey: Self.animationKey) == nil else { return }
+        let pulse = CABasicAnimation(keyPath: "opacity")
+        pulse.fromValue = 1
+        pulse.toValue = 0.3
+        pulse.duration = 0.8
+        pulse.autoreverses = true
+        pulse.repeatCount = .infinity
+        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        view.layer?.add(pulse, forKey: Self.animationKey)
+    }
+}
+
+/// "Just now", "5 min ago". Changes once a minute, on the minute of the entry.
+/// `Text(date, style: .relative)` counts the seconds, and the whole window was
+/// laid out again for each of them.
+private struct RelativeTimeText: View {
+    let date: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: date, by: 60)) { context in
+            Text(label(at: max(context.date, date)))
+        }
+    }
+
+    private func label(at now: Date) -> String {
+        guard now.timeIntervalSince(date) >= 60 else { return "Just now" }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .short
+        return formatter.localizedString(for: date, relativeTo: now)
+    }
+}
+
 struct TranscriptionCardRow: View {
     @EnvironmentObject var appState: AppState
     let record: TranscriptionRecord
@@ -967,7 +1023,7 @@ struct TranscriptionCardRow: View {
                                 .font(.system(size: 11))
                                 .foregroundStyle(.tertiary)
                         } else {
-                            Text(record.date, style: .relative)
+                            RelativeTimeText(date: record.date)
                                 .font(.system(size: 11))
                                 .foregroundStyle(.tertiary)
                         }
