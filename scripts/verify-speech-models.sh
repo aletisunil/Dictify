@@ -49,7 +49,7 @@ die()   { printf 'ABORT: %b\n' "$1" >&2; exit 2; }
 
 # ---------------------------------------------------------------- preflight
 
-[ -d "$APP" ] || die "no Debug build at $APP - run: xcodebuild -project Dictify.xcodeproj -scheme Dictify -configuration Debug -derivedDataPath build-debug ENABLE_DEBUG_DYLIB=NO build"
+scripts/build-debug.sh --check "$APP" || exit 2
 if ioreg -n Root -d1 -a | grep -A1 IOConsoleLocked | grep -q true; then
     die "the screen is locked - a dictation cannot be inserted into anything"
 fi

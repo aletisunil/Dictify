@@ -45,7 +45,7 @@ die()    { printf 'ABORT: %b\n' "$1" >&2; exit 2; }
 
 # ---------------------------------------------------------------- preflight
 
-[ -d "$APP" ] || die "no Debug build at $APP - run: xcodebuild -project Dictify.xcodeproj -scheme Dictify -configuration Debug -derivedDataPath build-debug CODE_SIGNING_ALLOWED=NO ENABLE_DEBUG_DYLIB=NO build"
+scripts/build-debug.sh --check "$APP" || exit 2
 if ioreg -n Root -d1 -a | grep -A1 IOConsoleLocked | grep -q true; then
     die "the screen is locked"
 fi
@@ -164,8 +164,8 @@ took=$(seconds_until_inserted "$KEYWORD" 40) && inserted=1 || inserted=0
 logs_since "$ONLINE_AT" | grep -q "chat/completions → 200" && refined=1 || refined=0
 check "1. an online dictation was refined and inserted" "$([ "$inserted$refined" = 11 ] && echo 1 || echo 0)"
 note "inserted after: ${took:-never}s   refined: $([ "$refined" = 1 ] && echo yes || echo no)   document: \"$(doc_text)\""
-# Every unsigned rebuild has a new signature, so macOS asks again before it
-# lets the app read the Groq key, and the dictation waits on that prompt.
+# macOS asks before it lets a newly signed app read the Groq key, and the
+# dictation waits on that prompt.
 [ "$inserted$refined" = 11 ] || die "the online dictation did not complete. If macOS asked whether \"Dictify Debug\" may use the \"Dictify\" keychain item, choose Always Allow and run again - the offline step would measure that prompt, not the network"
 
 osascript -e 'tell application "TextEdit" to set text of front document to ""' >/dev/null 2>&1

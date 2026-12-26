@@ -37,7 +37,7 @@ check() { if [ "$2" = "$3" ]; then printf '  PASS  %s\n' "$1"; pass=$((pass+1));
 note()  { printf '        %s\n' "$1"; }
 die()   { printf 'ABORT: %b\n' "$1" >&2; exit 2; }
 
-[ -d "$APP" ] || die "no Debug build at $APP - run: xcodebuild -project Dictify.xcodeproj -scheme Dictify -configuration Debug -derivedDataPath build-debug CODE_SIGNING_ALLOWED=NO ENABLE_DEBUG_DYLIB=NO build"
+scripts/build-debug.sh --check "$APP" || exit 2
 ioreg -n Root -d1 -a | grep -A1 IOConsoleLocked | grep -q true && die "the screen is locked"
 
 rm -rf "$WORK"; mkdir -p "$WORK" || die "cannot make $WORK"

@@ -45,7 +45,7 @@ die()    { printf 'ABORT: %b\n' "$1" >&2; exit 2; }   # %b: messages may carry \
 
 # ---------------------------------------------------------------- preflight
 
-[ -d "$APP" ] || die "no Debug build at $APP - run: xcodebuild -project Dictify.xcodeproj -scheme Dictify -configuration Debug -derivedDataPath build-debug CODE_SIGNING_ALLOWED=NO ENABLE_DEBUG_DYLIB=NO build\n(ENABLE_DEBUG_DYLIB=NO matters: the stub Xcode builds otherwise exits as soon as the shell that started it does)"
+scripts/build-debug.sh --check "$APP" || exit 2
 if ioreg -n Root -d1 -a | grep -A1 IOConsoleLocked | grep -q true; then
     die "the screen is locked - a dictation cannot be inserted into anything"
 fi
@@ -102,10 +102,10 @@ APP_PID=$!
 APP_STARTED_AT=$(date +%s)
 sleep 6
 kill -0 "$APP_PID" 2>/dev/null || { cat "$WORK/app.out"; die "the Debug app did not stay up"; }
-# The Debug build carries its own TCC grants, and an unsigned rebuild can lose
-# them. Without microphone AND accessibility the app never starts its key
-# monitors, so a middle click does nothing and every scenario below would time
-# out with nothing to show for it.
+# The Debug build carries its own TCC grants, apart from the installed app's.
+# Without microphone AND accessibility the app never starts its key monitors,
+# so a middle click does nothing and every scenario below would time out with
+# nothing to show for it.
 /usr/bin/log show --last "$(( $(date +%s) - APP_STARTED_AT + 8 ))s" \
     --predicate 'subsystem == "com.dictify.app"' --style compact 2>/dev/null \
     | grep -q "Dictify Debug.*Key monitors registered" \

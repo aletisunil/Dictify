@@ -105,10 +105,16 @@ Open `Dictify.xcodeproj` in Xcode 26 and press ⌘R for the fastest feedback loo
 Or from the command line:
 
 ```bash
-xcodebuild -project Dictify.xcodeproj -scheme Dictify -configuration Debug build
+scripts/build-debug.sh
 ```
 
-No code signing is needed for local development. Releases are deliberately linked with the macOS 26 SDK for the current system window and navigation styling, while the deployment target remains macOS 14. The release pipeline (signing, notarization, DMG packaging) is automated in [`.github/workflows/release.yml`](.github/workflows/release.yml) and driven by the scripts in [`scripts/`](scripts/).
+This builds a signed app, which the `scripts/verify-*.sh` end-to-end checks need. It uses the project's Apple Development certificate. Without that certificate, build unsigned:
+
+```bash
+xcodebuild -project Dictify.xcodeproj -scheme Dictify -configuration Debug CODE_SIGNING_ALLOWED=NO build
+```
+
+macOS treats each unsigned build with changed code as a new app, so it asks for the permissions again. Releases are deliberately linked with the macOS 26 SDK for the current system window and navigation styling, while the deployment target remains macOS 14. The release pipeline (signing, notarization, DMG packaging) is automated in [`.github/workflows/release.yml`](.github/workflows/release.yml) and driven by the scripts in [`scripts/`](scripts/).
 
 ## Configuration
 
